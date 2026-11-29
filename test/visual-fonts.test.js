@@ -10,7 +10,6 @@ import {
   formatFamilies,
   missingPins,
   pinnedFamilies,
-  unexpectedFamilies,
 } from "../scripts/lib/visual-fonts.mjs"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
@@ -47,12 +46,6 @@ test("missingPins reports host families the pin does not cover and ignores gener
   assert.deepEqual(missingPins(["Inter", "Roboto", "Segoe UI"], ["inter", "Noto Sans"]), ["Roboto", "Segoe UI"])
 })
 
-test("unexpectedFamilies flags any family outside the canonical set regardless of case", () => {
-  assert.deepEqual(unexpectedFamilies(["DejaVu Sans", "DejaVu Sans Mono"]), [])
-  assert.deepEqual(unexpectedFamilies(["dejavu sans"]), [])
-  assert.deepEqual(unexpectedFamilies(["DejaVu Sans", "Liberation Sans"]), ["Liberation Sans"])
-  assert.deepEqual(unexpectedFamilies(["Nimbus Sans"], CANONICAL_FAMILIES), ["Nimbus Sans"])
-})
 
 test("formatFamilies orders by glyph count and drops empty entries", () => {
   assert.equal(

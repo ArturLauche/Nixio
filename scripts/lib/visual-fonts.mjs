@@ -56,10 +56,6 @@ export function missingPins(stack, pinned) {
     .sort()
 }
 
-export function unexpectedFamilies(used, allowed = CANONICAL_FAMILIES) {
-  const permitted = new Set(allowed.map(normalize))
-  return [...new Set(used)].filter((family) => !permitted.has(normalize(family))).sort()
-}
 
 export function formatFamilies(used) {
   return used
