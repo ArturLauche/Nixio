@@ -351,12 +351,13 @@ export function setupProjects({
     // The label tracks the file the user asked for, not the autosave: a browser
     // snapshot never turns it into "saved", and a download only does outside the
     // desktop shell where no save dialog can cancel it.
-    byId("project-dirty").textContent =
-      displayName() +
-      " · " +
-      (revision === diskRevision || downloadSaved()
-        ? "Đã lưu"
-        : "Còn thay đổi chưa lưu")
+    const saved = revision === diskRevision || downloadSaved()
+    const label = displayName() + " · " + (saved ? "Đã lưu" : "Còn thay đổi chưa lưu")
+    byId("project-dirty").textContent = label
+    const pill = byId("header-project-pill")
+    const pillText = byId("header-project-text")
+    if (pill) pill.dataset.dirty = saved ? "false" : "true"
+    if (pillText) pillText.textContent = label
   }
 
   async function showLibrary() {

@@ -24,6 +24,7 @@ import { PROVIDER_BRIDGE_CODES, providerCredentialsInMain } from "../provider-br
 import { providerLabel, resolveProvider } from "../provider-registry.js"
 import { formatTokens, formatUsd } from "../token-accounting.js"
 import { translate } from "../i18n.js"
+import { readWorkspacePrefs, summarizeChatConfig, writeWorkspacePrefs } from "../workspace-ui.js"
 
 const searchStorageKey = "khung-thoai-search-config"
 const planExecutionPrompt =
@@ -1309,6 +1310,56 @@ export function setupChat({
     }
   }
 
+  const expandBtn = byId("chat-expand")
+  const configBadgesEl = byId("chat-config-badges")
+  const badgeKeyMap = {
+    plan: "ui.chat.badge.plan",
+    "edits-review": "ui.chat.badge.editsReview",
+    "edits-direct": "ui.chat.badge.editsDirect",
+    readonly: "ui.chat.badge.readonly",
+    web: "ui.chat.badge.web",
+  }
+
+  function syncChatConfigBadges() {
+    if (!configBadgesEl) return
+    const keys = summarizeChatConfig({
+      allowEdits: Boolean(allowEditsInput?.checked),
+      reviewChanges: reviewEveryChange(),
+      planMode: Boolean(planModeInput?.checked),
+      allowWeb: Boolean(allowWebInput?.checked),
+    })
+    configBadgesEl.replaceChildren(
+      ...keys.map((code) => {
+        const span = document.createElement("span")
+        span.className = `chat-config-chip chip-${code}`
+        span.textContent = t(badgeKeyMap[code] || "ui.chat.badge.readonly")
+        return span
+      }),
+    )
+  }
+
+  function applyChatWide(wide) {
+    panel.dataset.wide = wide ? "true" : "false"
+    if (expandBtn) {
+      expandBtn.setAttribute("aria-pressed", String(Boolean(wide)))
+      expandBtn.textContent = t(wide ? "ui.chat.collapse" : "ui.chat.expand")
+    }
+  }
+
+  const initialPrefs = readWorkspacePrefs()
+  applyChatWide(initialPrefs.chatWide)
+  if (expandBtn) {
+    expandBtn.onclick = () => {
+      const next = panel.dataset.wide !== "true"
+      applyChatWide(next)
+      writeWorkspacePrefs({ ...readWorkspacePrefs(), chatWide: next })
+    }
+  }
+  for (const inputEl of [allowEditsInput, reviewInput, planModeInput, allowWebInput]) {
+    inputEl?.addEventListener?.("change", syncChatConfigBadges)
+  }
+  syncChatConfigBadges()
+
   syncBusyControls()
 
   return {
@@ -1318,7 +1369,11 @@ export function setupChat({
     syncProjectSession,
     // The welcome card is the only chat copy on screen before a project has a transcript; redraw it
     // on a locale switch so a fresh session does not keep the previous language's introduction.
-    refreshWelcome: () => { if (!chatHistory.length) renderWelcome() },
+    refreshWelcome: () => {
+      syncChatConfigBadges()
+      applyChatWide(panel.dataset.wide === "true")
+      if (!chatHistory.length) renderWelcome()
+    },
     getActiveSkill: () => getSkill(skillSelect?.value || "default"),
   }
 }

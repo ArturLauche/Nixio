@@ -5,6 +5,7 @@ import { filenameStem, saveFile } from "../io.js"
 import { translationSignature } from "../translation.js"
 import { exportDialogueScript } from "../tools.js"
 import { lintChapter } from "../linter.js"
+import { deriveQaRowMeta } from "../workspace-ui.js"
 import {
   buildQaBoard,
   filterQaFindings,
@@ -298,7 +299,10 @@ export function setupExports({
   function qaFindingRow(finding) {
     const row = document.createElement("li")
     row.className = "qa-finding"
-    row.dataset.state = finding.state
+    const meta = deriveQaRowMeta(finding, { state: finding.state })
+    row.dataset.state = meta.state
+    row.dataset.severity = meta.severity
+    row.dataset.resolved = String(meta.resolved)
     const severity = qaReviewSeverityLabels[finding.severity] ?? finding.severity
     row.append(
       listButton(

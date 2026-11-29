@@ -11,11 +11,25 @@
   <p id="live-region" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
   <p id="live-region-alert" class="sr-only" role="alert" aria-atomic="true"></p>
   <header class="app-header">
-    <a class="wordmark" href="#editor" data-view="editor"><span>N</span> Nixio</a>
-    <nav aria-label="Không gian làm việc" data-i18n-aria-label="nav.workspace">
-      <a href="#editor" data-view="editor" aria-current="page" data-i18n="nav.editor">Biên tập</a>
-      <a href="#library" data-view="library" data-i18n="nav.library">Thư viện chương</a>
-    </nav>
+    <div class="header-left">
+      <a class="wordmark" href="#editor" data-view="editor"><span class="wordmark-mark">N</span><span class="wordmark-text">Nixio</span></a>
+      <nav class="workspace-nav" aria-label="Không gian làm việc" data-i18n-aria-label="nav.workspace">
+        <a href="#editor" data-view="editor" aria-current="page" data-i18n="nav.editor">Biên tập</a>
+        <a href="#library" data-view="library" data-i18n="nav.library">Thư viện chương</a>
+      </nav>
+      <div class="header-panel-toggles" aria-hidden="false">
+        <button type="button" class="button header-icon-btn" id="toggle-sidebar" aria-pressed="true" aria-label="Ẩn/hiện cột trang" data-i18n-aria-label="ui.header.toggleSidebar" title="Ẩn/hiện cột trang" data-i18n-title="ui.header.toggleSidebar">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M6 2.5v11"/></svg>
+        </button>
+        <button type="button" class="button header-icon-btn" id="toggle-inspector" aria-pressed="true" aria-label="Ẩn/hiện bảng thuộc tính" data-i18n-aria-label="ui.header.toggleInspector" title="Ẩn/hiện bảng thuộc tính" data-i18n-title="ui.header.toggleInspector">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M10 2.5v11"/></svg>
+        </button>
+      </div>
+    </div>
+    <div id="header-project-pill" class="header-project-pill" aria-hidden="true">
+      <span id="header-project-dot" class="project-dot"></span>
+      <span id="header-project-text" class="header-project-text">Dự án mới · Đã lưu</span>
+    </div>
     <div class="header-actions">
       <label class="header-locale" for="locale-select">
         <span class="sr-only" data-i18n="header.locale">Ngôn ngữ giao diện</span>
@@ -26,11 +40,13 @@
         </select>
       </label>
       <button type="button" class="button header-secondary" id="toggle-theme" aria-pressed="false" title="Chuyển chế độ Sáng / Tối" data-i18n-title="header.theme.title">☾ Tối</button>
-      <button type="button" class="button header-secondary" id="open-chat" aria-pressed="false" title="Mở Trợ lý AI Harness (Web Search &amp; công cụ biên tập)" data-i18n-title="header.chat.title" data-i18n="header.chat">Trợ lý AI</button>
+      <span class="header-sep" aria-hidden="true"></span>
       <button type="button" class="button header-secondary" id="open-find" title="Tìm và thay thế (Ctrl+H / Ctrl+F)" data-i18n-title="header.find.title" data-i18n="header.find">Tìm &amp; thay</button>
       <button type="button" class="button header-secondary" id="open-shortcuts" title="Phím tắt (?)" data-i18n-title="header.shortcuts.title" data-i18n="header.shortcuts">Phím tắt</button>
       <button type="button" class="button header-secondary" id="check-update" title="Kiểm tra phiên bản mới của Nixio" data-i18n-title="header.update.title" data-i18n="header.update">Cập nhật</button>
       <button type="button" class="button header-secondary notif-btn" id="open-notifications" aria-expanded="false" aria-label="Trung tâm thông báo" data-i18n-aria-label="notifications.label" title="Trung tâm thông báo" data-i18n-title="notifications.label"><span data-i18n="notifications.title">Thông báo</span> <span id="notif-badge" class="notif-badge" hidden>0</span></button>
+      <span class="header-sep" aria-hidden="true"></span>
+      <button type="button" class="button header-ai" id="open-chat" aria-pressed="false" title="Mở Trợ lý AI Harness (Web Search &amp; công cụ biên tập)" data-i18n-title="header.chat.title" data-i18n="header.chat">Trợ lý AI</button>
       <button type="button" class="button header-export" id="export-all" data-i18n="header.export">Xuất cả lượt</button>
     </div>
   </header>
@@ -255,18 +271,20 @@
           </select>
         </label>
         <span id="active-tool-label" class="tool-pill">Di chuyển &amp; chỉnh khung</span>
-        <span class="toolbar-sep" aria-hidden="true"></span>
+        <span id="cleanup-sep-brush" class="toolbar-sep" aria-hidden="true" hidden></span>
         <label for="brush-size" id="brush-size-field">Cỡ cọ<input id="brush-size" type="number" min="1" max="200" value="20"></label>
         <label for="paint-color" id="paint-color-field">Màu<input id="paint-color" type="color" value="#ffffff"></label>
         <label for="paint-opacity" id="paint-opacity-field">Đục (%)<input id="paint-opacity" type="number" min="5" max="100" value="100"></label>
         <label class="choice" id="clone-seamless-field" hidden><input type="checkbox" id="clone-seamless" checked>Hòa biên (Poisson)</label>
         <span id="eyedropper-readout" class="muted" hidden></span>
-        <span class="toolbar-sep" aria-hidden="true"></span>
-        <button type="button" id="clean-raw" class="button" title="Tinh chỉnh &amp; làm sạch ảnh raw có xem trước 60fps">Làm sạch raw</button>
-        <button type="button" id="clean-raw-all" class="button" title="Làm sạch ảnh raw cho toàn bộ các trang trong chương (1 bước Hoàn tác)">Làm sạch cả chương</button>
-        <button type="button" id="detect-bubbles" class="button" title="Quét tự động toàn bộ bong bóng thoại sáng trên trang hiện tại">Quét bong bóng</button>
-        <button type="button" id="undo-retouch" class="button" hidden>Hoàn tác nét cọ</button>
-        <button type="button" id="clear-retouch" class="button danger" hidden>Xóa nét vẽ tay</button>
+        <span id="cleanup-sep-actions" class="toolbar-sep" aria-hidden="true"></span>
+        <div class="cleanup-quick-actions">
+          <button type="button" id="clean-raw" class="button" title="Tinh chỉnh &amp; làm sạch ảnh raw có xem trước 60fps">Làm sạch raw</button>
+          <button type="button" id="clean-raw-all" class="button" title="Làm sạch ảnh raw cho toàn bộ các trang trong chương (1 bước Hoàn tác)">Làm sạch cả chương</button>
+          <button type="button" id="detect-bubbles" class="button" title="Quét tự động toàn bộ bong bóng thoại sáng trên trang hiện tại">Quét bong bóng</button>
+          <button type="button" id="undo-retouch" class="button" hidden>Hoàn tác nét cọ</button>
+          <button type="button" id="clear-retouch" class="button danger" hidden>Xóa nét vẽ tay</button>
+        </div>
       </div>
       <section id="history-panel" class="history-panel" aria-labelledby="history-title" hidden>
         <div class="history-head">
@@ -291,43 +309,52 @@
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2l9 6.5-4.2.7L6 13.5 3 2z"/></svg>
           </button>
           <button type="button" class="rail-btn" data-tool="pan" aria-pressed="false" aria-label="Kéo bàn vẽ (Hand / giữ Space)" title="Kéo bàn vẽ (Hand / giữ Space)">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 8V3.2a.8.8 0 0 1 1.6 0V7m0-2.6a.8.8 0 0 1 1.6 0V7.5m0-1.9a.8.8 0 0 1 1.6 0V9.5c0 2.5-1.6 4.5-4 4.5-1.8 0-3-1-3.8-2.6L2.2 8.7a.85.85 0 0 1 1.3-1l1.4 1.3V4.5a.8.8 0 0 1 1.6 0"/></svg>
-          </button>
-          <button type="button" class="rail-btn" data-tool="bubble" aria-pressed="false" aria-label="Chấm bong bóng thoại tự động" title="Chấm bong bóng thoại tự động">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5c3.3 0 6 2 6 4.6 0 2.6-2.7 4.6-6 4.6-.9 0-1.8-.1-2.5-.4L2.5 13l.8-2.6C2.5 9.5 2 8.4 2 7.1c0-2.6 2.7-4.6 6-4.6z"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 8V3.2a.8.8 0 0 1 1.6 0V7m0-2.6a.8.8 0 0 1 1.6 0V7.5m0-1.9a.8.8 0 0 1 1.6 0V9.5c0 2.5-1.6 4.5-4 4.5-1.8 0-3-1-3.8-2.6L2.2 8.7a.85.85 0 0 1 1.3-1l1.4 1.3V4.5a.8.8 0 0 1 1.6 0"/></svg>
           </button>
           <hr class="rail-divider">
+          <button type="button" class="rail-btn" data-tool="bubble" aria-pressed="false" aria-label="Chấm bong bóng thoại tự động" title="Chấm bong bóng thoại tự động">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5c3.3 0 6 2 6 4.6 0 2.6-2.7 4.6-6 4.6-.9 0-1.8-.1-2.5-.4L2.5 13l.8-2.6C2.5 9.5 2 8.4 2 7.1c0-2.6 2.7-4.6 6-4.6z"/></svg>
+          </button>
           <button type="button" class="rail-btn" data-tool="region" aria-pressed="false" aria-label="Khoanh vùng xóa chữ cho khung đang chọn" title="Khoanh vùng xóa chữ cho khung đang chọn">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2.5 2" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.5 2" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/></svg>
           </button>
           <button type="button" class="rail-btn" data-tool="erase" aria-pressed="false" aria-label="Cọ giữ nền gốc (bảo vệ nét vẽ)" title="Cọ giữ nền gốc (bảo vệ nét vẽ)">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.2l5 2v3.6c0 3.1-2.1 5.1-5 6-2.9-.9-5-2.9-5-6V4.2l5-2z"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.2l5 2v3.6c0 3.1-2.1 5.1-5 6-2.9-.9-5-2.9-5-6V4.2l5-2z"/></svg>
           </button>
           <button type="button" class="rail-btn" data-tool="restore" aria-pressed="false" aria-label="Cọ thêm vùng xóa chữ" title="Cọ thêm vùng xóa chữ">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M8 5.2v5.6M5.2 8h5.6"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M8 5.2v5.6M5.2 8h5.6"/></svg>
           </button>
           <hr class="rail-divider">
           <button type="button" class="rail-btn" data-tool="paint" aria-pressed="false" aria-label="Cọ vẽ che chữ" title="Cọ vẽ che chữ">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 2.5l1 1-6.2 6.2-1.8.8.8-1.8 6.2-6.2z"/><path d="M5.5 10.5c-1.4 0-2.5.9-2.8 2.5 1.7.3 3.3-.2 3.8-1.5"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 2.5l1 1-6.2 6.2-1.8.8.8-1.8 6.2-6.2z"/><path d="M5.5 10.5c-1.4 0-2.5.9-2.8 2.5 1.7.3 3.3-.2 3.8-1.5"/></svg>
           </button>
           <button type="button" class="rail-btn" data-tool="clone" aria-pressed="false" aria-label="Cọ sao chép nền (Alt+bấm đặt nguồn, có Hòa biên Poisson)" title="Cọ sao chép nền (Alt+bấm đặt nguồn, có Hòa biên Poisson)">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 7.5a2 2 0 1 1 3.6 0l-.6 2.5H6.8l-.6-2.5z"/><path d="M3.5 10h9v2.2h-9V10zM3 13.8h10"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 7.5a2 2 0 1 1 3.6 0l-.6 2.5H6.8l-.6-2.5z"/><path d="M3.5 10h9v2.2h-9V10zM3 13.8h10"/></svg>
           </button>
           <button type="button" class="rail-btn" data-tool="inpaint" aria-pressed="false" aria-label="Cọ tẩy chữ thông minh (PatchMatch + Poisson Inpaint)" title="Cọ tẩy chữ thông minh (PatchMatch + Poisson Inpaint)">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 13.5l6.5-6.5M9.5 3v2M9.5 8v1.5M6.5 6H5M12.5 6H14M11.6 3.9l1-1"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 13.5l6.5-6.5M9.5 3v2M9.5 8v1.5M6.5 6H5M12.5 6H14M11.6 3.9l1-1"/></svg>
           </button>
           <button type="button" class="rail-btn" data-tool="retouch-erase" aria-pressed="false" aria-label="Cọ tẩy nét redraw (lộ lại ảnh gốc)" title="Cọ tẩy nét redraw (lộ lại ảnh gốc)">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.6 3.2l3.2 3.2-5.6 5.6H4l-1.5-1.5 7.1-7.3zM7.2 12h6.3"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.6 3.2l3.2 3.2-5.6 5.6H4l-1.5-1.5 7.1-7.3zM7.2 12h6.3"/></svg>
           </button>
           <button type="button" class="rail-btn" data-tool="eyedropper" aria-pressed="false" aria-label="Hút màu (Shift+bấm để đổi màu chữ)" title="Hút màu (Shift+bấm để đổi màu chữ)">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 2.5l3 3-1.4 1.4-3-3 1.4-1.4zM9.8 6.2L4.2 11.8l-.9 1.7 1.7-.9 5.6-5.6"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 2.5l3 3-1.4 1.4-3-3 1.4-1.4zM9.8 6.2L4.2 11.8l-.9 1.7 1.7-.9 5.6-5.6"/></svg>
           </button>
         </div>
         <div class="viewport" id="viewport">
           <div id="canvas-empty" class="empty">
-            <div class="empty-illustration" aria-hidden="true"><span></span><span></span><span></span></div>
-            <h2>Mở một trang truyện</h2>
-            <p>Thêm ảnh ở cột bên trái để bắt đầu dàn chữ.</p>
+            <div class="empty-card">
+              <div class="empty-illustration" aria-hidden="true"><span></span><span></span><span></span></div>
+              <h2>Mở một trang truyện</h2>
+              <p data-i18n="ui.canvas.empty.hint">Kéo thả ảnh PNG, JPEG hoặc WebP vào đây, hoặc nhấn Ctrl+O để mở dự án.</p>
+              <div class="empty-actions">
+                <button type="button" id="empty-add-images" class="button primary" data-i18n="ui.canvas.empty.addImages">Thêm ảnh trang truyện</button>
+                <div class="empty-secondary-actions">
+                  <button type="button" id="empty-open-project" class="button" data-i18n="ui.canvas.empty.openProject">Mở dự án</button>
+                  <button type="button" id="empty-open-library" class="button" data-i18n="ui.canvas.empty.openLibrary">Thư viện chương</button>
+                </div>
+              </div>
+            </div>
           </div>
           <div id="stage" class="stage" tabindex="0" aria-label="Ảnh trang truyện, nhấn Enter để thêm khung chữ" hidden>
             <canvas id="page-canvas"></canvas>
@@ -344,7 +371,15 @@
         </div>
       </div>
       <section id="task-panel" class="side-section" hidden><h2>Tác vụ</h2><ol id="task-list"></ol></section>
-      <p id="status" class="status" role="status" aria-live="polite">Sẵn sàng.</p>
+      <footer class="status-bar">
+        <p id="status" class="status" role="status" aria-live="polite">Sẵn sàng.</p>
+        <div class="status-meta" aria-hidden="true">
+          <span id="status-meta-dims" class="status-meta-item" hidden></span>
+          <span id="status-meta-boxes" class="status-meta-item" hidden></span>
+          <span id="status-meta-selection" class="status-meta-item status-meta-accent" hidden></span>
+          <span id="status-meta-tool" class="status-meta-item"></span>
+        </div>
+      </footer>
     </section>
 
     <aside class="inspector" aria-label="Chỉnh khung thoại">
@@ -410,9 +445,22 @@
               <label class="field" for="box-color">Màu chữ<input id="box-color" type="color"></label>
               <label class="field" for="box-rotation">Góc (°)<input id="box-rotation" type="number" min="-180" max="180" required></label>
             </div>
-            <label class="field" for="box-align">Canh chữ
-              <select id="box-align"><option value="center">Giữa</option><option value="left">Trái / Trên</option><option value="right">Phải / Dưới</option></select>
-            </label>
+            <div class="align-field-row">
+              <label class="field" for="box-align">Canh chữ
+                <select id="box-align"><option value="center">Giữa</option><option value="left">Trái / Trên</option><option value="right">Phải / Dưới</option></select>
+              </label>
+              <div id="box-align-segmented" class="segmented-control" role="group" aria-label="Canh chữ">
+                <button type="button" class="segmented-btn" data-box-align="left" aria-pressed="false" aria-label="Căn trái" data-i18n-aria-label="ui.box.align.left" title="Căn trái" data-i18n-title="ui.box.align.left">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4h11M2.5 8h7.5M2.5 12h9.5"/></svg>
+                </button>
+                <button type="button" class="segmented-btn" data-box-align="center" aria-pressed="true" aria-label="Căn giữa" data-i18n-aria-label="ui.box.align.center" title="Căn giữa" data-i18n-title="ui.box.align.center">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4h11M4.2 8h7.6M3.2 12h9.6"/></svg>
+                </button>
+                <button type="button" class="segmented-btn" data-box-align="right" aria-pressed="false" aria-label="Căn phải" data-i18n-aria-label="ui.box.align.right" title="Căn phải" data-i18n-title="ui.box.align.right">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4h11M6 8h7.5M4 12h9.5"/></svg>
+                </button>
+              </div>
+            </div>
           </details>
           <details class="prop-group" id="box-geometry">
             <summary>Vị trí &amp; Kích thước</summary>
@@ -526,31 +574,47 @@
       </section>
       <section class="side-section exports">
         <h2>Xuất trang</h2>
-        <button type="button" class="button" id="check-export">Rà trước khi xuất</button>
-        <button type="button" class="button" data-export="png">PNG</button>
-        <button type="button" class="button" data-export="psd">PSD chữ</button>
-        <button type="button" class="button" data-export="raster">PSD ảnh</button>
+        <button type="button" class="button full" id="check-export">Rà trước khi xuất</button>
+        <div class="export-format-grid">
+          <button type="button" class="button" data-export="png">PNG</button>
+          <button type="button" class="button" data-export="psd">PSD chữ</button>
+          <button type="button" class="button" data-export="raster">PSD ảnh</button>
+        </div>
       </section>
     </aside>
   </main>
 
   <main id="library" class="library" hidden>
     <section class="library-panel">
-      <h1>Thư viện chương</h1>
-      <p>Nhập danh mục JSON của bạn để tìm truyện, đọc chương và tải ảnh về.</p>
-      <label for="catalog-file" class="button file-label">Nhập danh mục JSON</label>
-      <input id="catalog-file" type="file" accept=".json,application/json" class="sr-only">
-      <label class="field" for="catalog-search">Tên truyện
-        <input id="catalog-search" type="search" placeholder="Tìm theo tên hoặc tên khác">
-      </label>
-      <div id="catalog-results"></div>
-      <label class="field" for="chapter-select">Chương<select id="chapter-select" disabled></select></label>
-      <div class="form-actions">
-        <button type="button" id="read-chapter" class="button primary" disabled>Đọc chương</button>
-        <button type="button" id="import-chapter" class="button" disabled>Đưa vào biên tập</button>
-        <button type="button" id="download-chapter" class="button" disabled>Tải ảnh ZIP</button>
+      <div class="library-header">
+        <div>
+          <h1>Thư viện chương</h1>
+          <p class="library-lead">Nhập danh mục JSON của bạn để tìm truyện, đọc chương và tải ảnh về.</p>
+        </div>
+        <div class="library-header-cta">
+          <label for="catalog-file" class="button primary file-label">Nhập danh mục JSON</label>
+          <input id="catalog-file" type="file" accept=".json,application/json" class="sr-only">
+        </div>
       </div>
-      <p id="library-status" class="muted" role="status" aria-live="polite"></p>
+      <p id="library-status" class="muted library-status" role="status" aria-live="polite"></p>
+      <div class="library-grid">
+        <div class="library-col">
+          <h2 class="library-subhead" data-i18n="ui.library.seriesHeading">Danh sách truyện</h2>
+          <label class="field" for="catalog-search">Tên truyện
+            <input id="catalog-search" type="search" placeholder="Tìm theo tên hoặc tên khác">
+          </label>
+          <div id="catalog-results"></div>
+        </div>
+        <div class="library-col library-col-actions">
+          <h2 class="library-subhead" data-i18n="ui.library.chapterHeading">Chương &amp; thao tác</h2>
+          <label class="field" for="chapter-select">Chương<select id="chapter-select" disabled></select></label>
+          <div class="form-actions library-chapter-actions">
+            <button type="button" id="read-chapter" class="button primary" disabled>Đọc chương</button>
+            <button type="button" id="import-chapter" class="button" disabled>Đưa vào biên tập</button>
+            <button type="button" id="download-chapter" class="button" disabled>Tải ảnh ZIP</button>
+          </div>
+        </div>
+      </div>
     </section>
     <section id="reader" class="reader" aria-label="Trang đọc" hidden>
       <div class="reader-tools"><h2 id="reader-title"></h2><label for="reader-page">Đến trang <select id="reader-page"></select></label><button type="button" id="close-reader" class="button">Đóng</button></div>
@@ -701,75 +765,75 @@
         <span id="chat-model-badge" class="chat-badge">Gemini</span>
       </div>
       <div class="chat-header-actions">
+        <button type="button" id="chat-expand" class="button" aria-pressed="false" title="Đổi độ rộng bảng Trợ lý AI" data-i18n-title="ui.chat.expandTitle" data-i18n="ui.chat.expand">Mở rộng</button>
         <button type="button" id="chat-compact" class="button" title="Nén lịch sử chat để tiết kiệm ngữ cảnh (hoặc gõ /compact ai)">Nén</button>
         <button type="button" id="chat-clear" class="button">Mới</button>
         <button type="button" id="chat-close" class="button" aria-label="Đóng khung chat">×</button>
       </div>
     </div>
-    <div class="chat-controls">
-      <div class="style-toggles">
-        <label class="choice"><input id="chat-allow-web" type="checkbox" checked> Web Search</label>
-        <label class="choice"><input id="chat-allow-edits" type="checkbox" checked> Cho phép sửa khung &amp; thuật ngữ</label>
-        <label class="choice"><input id="chat-plan-mode" type="checkbox"> Chế độ Kế hoạch (Plan)</label>
-        <label class="choice"><input id="chat-confirm-bulk" type="checkbox" checked> Hỏi duyệt sửa hàng loạt</label>
-        <label class="choice"><input id="chat-review-changes" type="checkbox" checked> Duyệt từng thay đổi của AI</label>
-      </div>
-      <details class="chat-search-config">
-        <summary>Hồ sơ kỹ năng (Skill) &amp; Web Search</summary>
-        <label class="field" for="chat-skill">Hồ sơ biên tập
-          <select id="chat-skill"></select>
-        </label>
-        <label class="field" for="chat-skill-custom">Chỉ dẫn riêng cho bộ truyện
-          <textarea id="chat-skill-custom" rows="2" placeholder="Ví dụ: giữ tên nhân vật theo bản tiếng Nhật, xưng hô cậu/tớ..."></textarea>
-        </label>
-        <label class="field" for="chat-search-provider">Nguồn tìm kiếm
-          <select id="chat-search-provider">
-            <option value="auto">Tự động (DuckDuckGo/Jisho/Wiki miễn phí)</option>
-            <option value="tavily">Tavily Search API (HTTPS)</option>
-            <option value="searxng">SearXNG tự host</option>
-          </select>
-        </label>
-        <label class="field" id="chat-search-url-field" for="chat-search-url" hidden>URL SearXNG
-          <input id="chat-search-url" type="url" placeholder="http://localhost:8080">
-        </label>
-        <label class="field" id="chat-search-key-field" for="chat-search-key" hidden>API Key Tavily
-          <input id="chat-search-key" type="password" autocomplete="off">
-        </label>
-      </details>
-      <details class="chat-search-config" id="usage-panel">
-        <summary>Kế toán token &amp; chi phí</summary>
-        <p id="usage-summary" class="muted">Chưa có lượt gọi AI nào.</p>
-        <p id="usage-hint" class="muted">Giá do bạn tự nhập (USD trên 1 triệu token) — ứng dụng không tự áp giá của nhà cung cấp. Model chưa có giá vẫn được đếm token nhưng tính 0 $ và ghi “chưa đặt giá”.</p>
-        <div id="usage-models" class="usage-models"></div>
-        <div class="two-fields">
-          <label class="field" for="usage-budget-limit">Hạn mức (USD)
-            <input id="usage-budget-limit" type="number" min="0" step="0.01" value="0">
-          </label>
-          <label class="field" for="usage-budget-warn">Cảnh báo ở (%)
-            <input id="usage-budget-warn" type="number" min="1" max="100" step="1" value="80">
-          </label>
+    <details id="chat-config-drawer" class="chat-config-drawer">
+      <summary class="chat-config-summary">
+        <span class="chat-config-title" data-i18n="ui.chat.configSummary">Cấu hình &amp; công cụ</span>
+        <span id="chat-config-badges" class="chat-config-badges" aria-hidden="true"></span>
+      </summary>
+      <div class="chat-controls">
+        <div class="style-toggles">
+          <label class="choice"><input id="chat-allow-web" type="checkbox" checked> Web Search</label>
+          <label class="choice"><input id="chat-allow-edits" type="checkbox" checked> Cho phép sửa khung &amp; thuật ngữ</label>
+          <label class="choice"><input id="chat-plan-mode" type="checkbox"> Chế độ Kế hoạch (Plan)</label>
+          <label class="choice"><input id="chat-confirm-bulk" type="checkbox" checked> Hỏi duyệt sửa hàng loạt</label>
+          <label class="choice"><input id="chat-review-changes" type="checkbox" checked> Duyệt từng thay đổi của AI</label>
         </div>
-        <button type="button" id="usage-reset" class="button full">Đặt lại kế toán</button>
-      </details>
-      <details class="chat-search-config" id="chat-replay">
-        <summary>Ghi &amp; phát lại lượt chạy</summary>
-        <p class="muted">Mỗi lượt được ghi có giới hạn: lời nhắc, quyết định của model, công cụ kèm tham số và kết quả, chi phí và thời gian. Khóa API, header và URL có mật khẩu được ẩn trước khi lưu. Phát lại chỉ đọc bản ghi — không gọi nhà cung cấp và không chạy lại công cụ.</p>
-        <p id="chat-replay-empty" class="muted">Chưa có bản ghi lượt nào.</p>
-        <ol id="chat-replay-list" class="chat-replay-list"></ol>
-        <div id="chat-replay-trace" class="chat-replay-trace" hidden></div>
-        <div class="form-actions">
-          <button type="button" id="chat-replay-export" class="button" disabled>Xuất JSON</button>
-          <button type="button" id="chat-replay-clear" class="button" disabled>Xóa bản ghi</button>
-        </div>
-      </details>
-      <div class="chat-chips" role="group" aria-label="Gợi ý nhanh">
-        <button type="button" class="button" data-chat-prompt="Đọc các khung thoại trên trang hiện tại, tra web các tên riêng hoặc thuật ngữ tiếng Nhật/nước ngoài cần xác minh rồi đề xuất bổ sung vào Bảng thuật ngữ.">Tra thuật ngữ</button>
-        <button type="button" class="button" data-chat-prompt="/autofit">Khớp tràn khung</button>
-        <button type="button" class="button" data-chat-prompt="/qc">Rà trước khi xuất</button>
-        <button type="button" class="button" data-chat-prompt="Đọc lời thoại trang hiện tại cùng Bảng thuật ngữ, kiểm tra xem xưng hô và tên nhân vật có nhất quán không.">Rà xưng hô</button>
-        <button type="button" class="button" data-chat-prompt="/plan Khảo sát toàn bộ dự án, tra cứu nếu cần và lập kế hoạch biên tập chi tiết từng bước.">Lập kế hoạch</button>
+        <details class="chat-search-config">
+          <summary>Hồ sơ kỹ năng (Skill) &amp; Web Search</summary>
+          <label class="field" for="chat-skill">Hồ sơ biên tập
+            <select id="chat-skill"></select>
+          </label>
+          <label class="field" for="chat-skill-custom">Chỉ dẫn riêng cho bộ truyện
+            <textarea id="chat-skill-custom" rows="2" placeholder="Ví dụ: giữ tên nhân vật theo bản tiếng Nhật, xưng hô cậu/tớ..."></textarea>
+          </label>
+          <label class="field" for="chat-search-provider">Nguồn tìm kiếm
+            <select id="chat-search-provider">
+              <option value="auto">Tự động (DuckDuckGo/Jisho/Wiki miễn phí)</option>
+              <option value="tavily">Tavily Search API (HTTPS)</option>
+              <option value="searxng">SearXNG tự host</option>
+            </select>
+          </label>
+          <label class="field" id="chat-search-url-field" for="chat-search-url" hidden>URL SearXNG
+            <input id="chat-search-url" type="url" placeholder="http://localhost:8080">
+          </label>
+          <label class="field" id="chat-search-key-field" for="chat-search-key" hidden>API Key Tavily
+            <input id="chat-search-key" type="password" autocomplete="off">
+          </label>
+        </details>
+        <details class="chat-search-config" id="usage-panel">
+          <summary>Kế toán token &amp; chi phí</summary>
+          <p id="usage-summary" class="muted">Chưa có lượt gọi AI nào.</p>
+          <p id="usage-hint" class="muted">Giá do bạn tự nhập (USD trên 1 triệu token) — ứng dụng không tự áp giá của nhà cung cấp. Model chưa có giá vẫn được đếm token nhưng tính 0 $ và ghi “chưa đặt giá”.</p>
+          <div id="usage-models" class="usage-models"></div>
+          <div class="two-fields">
+            <label class="field" for="usage-budget-limit">Hạn mức (USD)
+              <input id="usage-budget-limit" type="number" min="0" step="0.01" value="0">
+            </label>
+            <label class="field" for="usage-budget-warn">Cảnh báo ở (%)
+              <input id="usage-budget-warn" type="number" min="1" max="100" step="1" value="80">
+            </label>
+          </div>
+          <button type="button" id="usage-reset" class="button full">Đặt lại kế toán</button>
+        </details>
+        <details class="chat-search-config" id="chat-replay">
+          <summary>Ghi &amp; phát lại lượt chạy</summary>
+          <p class="muted">Mỗi lượt được ghi có giới hạn: lời nhắc, quyết định của model, công cụ kèm tham số và kết quả, chi phí và thời gian. Khóa API, header và URL có mật khẩu được ẩn trước khi lưu. Phát lại chỉ đọc bản ghi — không gọi nhà cung cấp và không chạy lại công cụ.</p>
+          <p id="chat-replay-empty" class="muted">Chưa có bản ghi lượt nào.</p>
+          <ol id="chat-replay-list" class="chat-replay-list"></ol>
+          <div id="chat-replay-trace" class="chat-replay-trace" hidden></div>
+          <div class="form-actions">
+            <button type="button" id="chat-replay-export" class="button" disabled>Xuất JSON</button>
+            <button type="button" id="chat-replay-clear" class="button" disabled>Xóa bản ghi</button>
+          </div>
+        </details>
       </div>
-    </div>
+    </details>
     <div id="chat-todo-bar" class="chat-todo-bar" hidden>
       <div class="chat-todo-head">
         <strong>Tiến độ công việc</strong>
@@ -780,6 +844,13 @@
     <div class="chat-log">
       <div id="chat-messages" class="chat-messages" aria-live="polite"></div>
       <button type="button" id="chat-jump" class="button chat-jump" hidden>Có tin nhắn mới ↓</button>
+    </div>
+    <div class="chat-chips" role="group" aria-label="Gợi ý nhanh">
+      <button type="button" class="button" data-chat-prompt="Đọc các khung thoại trên trang hiện tại, tra web các tên riêng hoặc thuật ngữ tiếng Nhật/nước ngoài cần xác minh rồi đề xuất bổ sung vào Bảng thuật ngữ.">Tra thuật ngữ</button>
+      <button type="button" class="button" data-chat-prompt="/autofit">Khớp tràn khung</button>
+      <button type="button" class="button" data-chat-prompt="/qc">Rà trước khi xuất</button>
+      <button type="button" class="button" data-chat-prompt="Đọc lời thoại trang hiện tại cùng Bảng thuật ngữ, kiểm tra xem xưng hô và tên nhân vật có nhất quán không.">Rà xưng hô</button>
+      <button type="button" class="button" data-chat-prompt="/plan Khảo sát toàn bộ dự án, tra cứu nếu cần và lập kế hoạch biên tập chi tiết từng bước.">Lập kế hoạch</button>
     </div>
     <div class="chat-status-row">
       <p id="chat-status" class="chat-status muted" role="status"></p>

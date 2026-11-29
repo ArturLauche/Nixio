@@ -20,6 +20,7 @@ import {
   serializePresetsJson,
 } from "./presets.js"
 import { applyTheme, loadTheme, saveTheme } from "./theme.js"
+import { activeToolProfile, readWorkspacePrefs, writeWorkspacePrefs } from "./workspace-ui.js"
 import { formatDate, formatTime, isMessage, msg } from "./i18n.js"
 import { holdFocus } from "./focus.js"
 import { compareMode, toggleCompare } from "./compare.js"
@@ -843,9 +844,13 @@ function syncToolControls() {
   const tool = select.value
   const page = selectedPage()
   const hasRetouch = Boolean(page?.retouchStrokes?.length)
-  const isBrushTool = ["erase", "restore", "paint", "clone", "inpaint", "retouch-erase"].includes(tool)
+  const profile = activeToolProfile(tool)
+  const isBrushTool = profile.showBrush
   const activeLabel = byId("active-tool-label")
-  if (activeLabel) activeLabel.textContent = select.selectedOptions?.[0]?.textContent || tool
+  const toolText = select.selectedOptions?.[0]?.textContent || tool
+  if (activeLabel) activeLabel.textContent = toolText
+  const statusTool = byId("status-meta-tool")
+  if (statusTool) statusTool.textContent = toolText
   document.querySelectorAll("#tool-rail .rail-btn").forEach((btn) => {
     btn.setAttribute("aria-pressed", String(btn.dataset.tool === tool))
   })
@@ -853,6 +858,10 @@ function syncToolControls() {
   byId("paint-color-field").hidden = tool !== "paint"
   byId("paint-opacity-field").hidden = !["paint", "clone", "inpaint", "retouch-erase"].includes(tool)
   if (byId("clone-seamless-field")) byId("clone-seamless-field").hidden = tool !== "clone"
+  const eyedropperHidden = tool !== "eyedropper" || !byId("eyedropper-readout").textContent
+  byId("eyedropper-readout").hidden = eyedropperHidden
+  const hasVisibleBrushControls = isBrushTool || tool === "paint" || !eyedropperHidden
+  if (byId("cleanup-sep-brush")) byId("cleanup-sep-brush").hidden = !hasVisibleBrushControls
   byId("clean-raw").disabled = projectBusy() || !page
   const cleanAllBtn = byId("clean-raw-all")
   if (cleanAllBtn) {
@@ -865,7 +874,6 @@ function syncToolControls() {
   byId("clear-retouch").hidden = !hasRetouch
   byId("undo-retouch").disabled = projectBusy() || !hasRetouch
   byId("clear-retouch").disabled = projectBusy() || !hasRetouch
-  byId("eyedropper-readout").hidden = tool !== "eyedropper" || !byId("eyedropper-readout").textContent
 }
 
 function renderPages() {
@@ -912,9 +920,12 @@ function renderPages() {
   byId("cleanup-expand").disabled = projectBusy()
   if (byId("cleanup-mode")) byId("cleanup-mode").disabled = projectBusy()
   if (byId("open-webtoon")) byId("open-webtoon").disabled = projectBusy() || !count
+  const sidebarEl = document.querySelector(".sidebar")
+  if (sidebarEl) sidebarEl.dataset.hasPages = String(count > 0)
   byId("pages").replaceChildren(...state.pages.map((page, index) => {
     const li = document.createElement("li")
     if (state.selectedPageIds.has(page.id)) li.classList.add("page-selected")
+    if (current === index) li.dataset.current = "true"
     const check = document.createElement("input")
     check.type = "checkbox"
     check.className = "page-check"
@@ -922,6 +933,12 @@ function renderPages() {
     check.setAttribute("aria-label", `Chọn ${page.name} để thao tác hàng loạt`)
     check.dataset.focusKey = "page-check:" + page.id
     check.onchange = () => togglePageSelection(page)
+    const thumb = document.createElement("img")
+    thumb.className = "page-thumb"
+    thumb.alt = ""
+    thumb.loading = "lazy"
+    thumb.decoding = "async"
+    if (page.url) thumb.src = page.url
     const button = listButton(`${index + 1}. ${page.name}`, (event) => pageNameClick(page, event))
     button.className = "page-name"
     button.dataset.focusKey = "page:" + page.id
@@ -942,7 +959,7 @@ function renderPages() {
     job.className = "page-job"
     job.dataset.state = page.translationJob?.state ?? "pending"
     job.textContent = translationLabel(page, settings)
-    li.append(check, button, up, down, remove, job)
+    li.append(check, thumb, button, up, down, remove, job)
     return li
   }))
   syncPageBulkBar()
@@ -957,6 +974,7 @@ function syncPageBulkBar() {
   const selected = state.selectedPageIds.size
   const busy = projectBusy()
   bar.hidden = !state.pages.length
+  bar.dataset.hasSelection = String(selected > 0)
   byId("page-bulk-count").textContent = selected
     ? `Đã chọn ${selected} trang`
     : "Chọn trang để thao tác hàng loạt."
@@ -1674,6 +1692,9 @@ function renderInspector() {
     byId("box-font").value = box.font
     byId("box-color").value = box.color
     byId("box-align").value = box.align
+    document.querySelectorAll("#box-align-segmented [data-box-align]").forEach((btn) => {
+      btn.setAttribute("aria-pressed", String(btn.dataset.boxAlign === (box.align || "center")))
+    })
     byId("box-bold").checked = Boolean(box.bold)
     byId("box-italic").checked = Boolean(box.italic)
     byId("box-uppercase").checked = Boolean(box.uppercase)
@@ -1696,6 +1717,24 @@ function renderInspector() {
     byId("box-layer-down").disabled = idx <= 0 || projectBusy()
     byId("box-layer-up").disabled = idx < 0 || idx >= boxes.length - 1 || projectBusy()
     syncGeometryFields()
+  }
+  const dimsEl = byId("status-meta-dims")
+  if (dimsEl) {
+    const w = page?.image?.naturalWidth
+    const h = page?.image?.naturalHeight
+    dimsEl.hidden = !(w && h)
+    if (w && h) dimsEl.textContent = `${w} × ${h} px`
+  }
+  const boxesEl = byId("status-meta-boxes")
+  if (boxesEl) {
+    boxesEl.hidden = !page
+    if (page) boxesEl.textContent = t("ui.status.boxes", { count: boxes.length })
+  }
+  const selEl = byId("status-meta-selection")
+  if (selEl) {
+    const selCount = multiCount >= 2 ? multiCount : (box ? 1 : 0)
+    selEl.hidden = selCount === 0
+    if (selCount > 0) selEl.textContent = t("ui.status.selected", { count: selCount })
   }
   byId("boxes").replaceChildren(...boxes.map((item) => {
     const li = document.createElement("li")
@@ -2507,6 +2546,54 @@ byId("bulk-export").onclick = () => exportUi.openZipExport(selectedPagesInOrder(
 byId("bulk-delete").onclick = removeSelectedPages
 byId("bulk-select-all").onclick = selectAllPages
 byId("bulk-clear").onclick = clearPageSelection
+
+// Workstation panel collapse toggles, empty canvas launch actions, and segmented alignment controls.
+const workspaceLayout = byId("editor")
+const toggleSidebarBtn = byId("toggle-sidebar")
+const toggleInspectorBtn = byId("toggle-inspector")
+let workspacePrefs = readWorkspacePrefs()
+
+function applyWorkspaceLayoutPrefs() {
+  if (!workspaceLayout) return
+  workspaceLayout.dataset.sidebarCollapsed = String(workspacePrefs.sidebarCollapsed)
+  workspaceLayout.dataset.inspectorCollapsed = String(workspacePrefs.inspectorCollapsed)
+  toggleSidebarBtn?.setAttribute("aria-pressed", String(!workspacePrefs.sidebarCollapsed))
+  toggleInspectorBtn?.setAttribute("aria-pressed", String(!workspacePrefs.inspectorCollapsed))
+}
+
+applyWorkspaceLayoutPrefs()
+if (toggleSidebarBtn) {
+  toggleSidebarBtn.onclick = () => {
+    workspacePrefs = writeWorkspacePrefs({ ...workspacePrefs, sidebarCollapsed: !workspacePrefs.sidebarCollapsed })
+    applyWorkspaceLayoutPrefs()
+  }
+}
+if (toggleInspectorBtn) {
+  toggleInspectorBtn.onclick = () => {
+    workspacePrefs = writeWorkspacePrefs({ ...workspacePrefs, inspectorCollapsed: !workspacePrefs.inspectorCollapsed })
+    applyWorkspaceLayoutPrefs()
+  }
+}
+if (byId("empty-add-images")) byId("empty-add-images").onclick = () => byId("images").click()
+if (byId("empty-open-project")) byId("empty-open-project").onclick = () => byId("open-project").click()
+if (byId("empty-open-library")) byId("empty-open-library").onclick = () => { location.hash = "library" }
+
+function syncAlignSegmented() {
+  const val = byId("box-align")?.value || "center"
+  document.querySelectorAll("#box-align-segmented [data-box-align]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.boxAlign === val))
+  })
+}
+byId("box-align")?.addEventListener("change", syncAlignSegmented)
+document.querySelectorAll("#box-align-segmented [data-box-align]").forEach((btn) => {
+  btn.onclick = () => {
+    const select = byId("box-align")
+    if (!select) return
+    select.value = btn.dataset.boxAlign
+    syncAlignSegmented()
+    select.dispatchEvent(new Event("change", { bubbles: true }))
+  }
+})
 
 restoreCustomFonts().then((restored) => {
   if (!restored.length) return
