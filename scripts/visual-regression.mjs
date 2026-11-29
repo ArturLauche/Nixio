@@ -123,7 +123,16 @@ async function fontProbe(page) {
     }
     context.font = "13px serif"
     widths.serif = Math.round(context.measureText(reference).width * 100) / 100
-    return { widths, available: Object.fromEntries(families.map((family) => [family, document.fonts.check(`13px ${family}`)])) }
+    const root = document.documentElement
+    const style = getComputedStyle(root)
+    return {
+      widths,
+      available: Object.fromEntries(families.map((family) => [family, document.fonts.check(`13px ${family}`)])),
+      styleSheets: document.styleSheets.length,
+      inline: root.getAttribute("style"),
+      variables: { sans: style.getPropertyValue("--font-sans").trim(), mono: style.getPropertyValue("--font-mono").trim() },
+      bodyFamily: getComputedStyle(document.body).fontFamily,
+    }
   }, [...CANONICAL_FAMILIES.map((family) => JSON.stringify(family)), "sans-serif", "monospace"])
 }
 
@@ -147,13 +156,23 @@ async function capture(browser, view) {
       // snapshot, and this also removes the 20s autosave timer as a variance source on slow runners.
       try { Object.defineProperty(globalThis, "indexedDB", { value: undefined, configurable: true }) } catch { /* ignore */ }
       const style = document.createElement("style")
-      // Name the pinned families through the app's own variables. Letting fontconfig expand the
-      // generic keyword is not enough: fontconfig 2.17 on the Ubuntu runner kept its own
-      // sans-serif preference even with the pin included, while 2.15 on Debian honoured it, so
-      // asking for the family by name is the part that is independent of the host's fontconfig.
-      style.textContent = "*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}" +
-        `:root:root{--font-sans:"${sans}";--font-mono:"${mono}"}`
-      document.addEventListener("DOMContentLoaded", () => document.head.append(style), { once: true })
+      style.textContent = "*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}"
+      // Name the pinned families on the root element itself. A stylesheet rule depends on the
+      // cascade keeping it ahead of the app's own :root declaration, which the Ubuntu runner did
+      // not honour; an inline custom property wins over every selector, and Chromium then asks
+      // fontconfig for the family by name instead of expanding a generic keyword.
+      const pin = () => {
+        const root = document.documentElement
+        if (!root) return false
+        root.style.setProperty("--font-sans", `"${sans}"`)
+        root.style.setProperty("--font-mono", `"${mono}"`)
+        return true
+      }
+      if (!pin()) document.addEventListener("DOMContentLoaded", pin, { once: true })
+      document.addEventListener("DOMContentLoaded", () => {
+        document.head?.append(style)
+        pin()
+      }, { once: true })
     }, { theme: view.theme, sans: CANONICAL_SANS_FAMILY, mono: CANONICAL_MONO_FAMILY })
     const page = await context.newPage()
     const pageErrors = []
