@@ -562,7 +562,13 @@ export async function exportPage(page, format) {
   return new Blob([psd], { type: "image/vnd.adobe.photoshop" })
 }
 
-export function textOverflows(page, box, context = document.createElement("canvas").getContext("2d")) {
+let sharedMeasureContext = null
+function measureContext() {
+  if (!sharedMeasureContext) sharedMeasureContext = document.createElement("canvas").getContext("2d")
+  return sharedMeasureContext
+}
+
+export function textOverflows(page, box, context = measureContext()) {
   const g = geometry(context, box, page.image.naturalWidth, page.image.naturalHeight)
   if (g.vertical) {
     const maxColHeight = Math.max(...g.columns.map((column) => column.length)) * g.lineHeight
@@ -576,6 +582,6 @@ export function textOverflows(page, box, context = document.createElement("canva
 }
 
 export function autoFitBox(page, box) {
-  const context = document.createElement("canvas").getContext("2d")
+  const context = measureContext()
   return fitBoxFontSize(page, box, (currentPage, candidate) => textOverflows(currentPage, candidate, context))
 }

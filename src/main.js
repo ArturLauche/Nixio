@@ -48,7 +48,6 @@ import { resumePending } from "./incremental-translation.js"
 import { allFonts, loadCustomFont, registerFontName, restoreCustomFonts } from "./fonts.js"
 import { alignBoxes, distributeBoxes, duplicateBox, reorderBox } from "./tools.js"
 import { cleanRawPageImage, cleanRawPixels } from "./raw-cleanup.js"
-import { smartSlicePageImage, stitchPagesVertically } from "./webtoon.js"
 import { createNotificationCenter } from "./notifications.js"
 import {
   APP_VERSION,
@@ -119,6 +118,31 @@ const settingLabels = new Map(projectSettings.map((field) => [
 let previewRedraw
 let cleanRawController = null
 let syncLayers = () => {}
+let pagesListSignature = ""
+let compareCanvasSource = null
+const pageThumbnails = new WeakMap()
+
+// Sidebar thumbnails render at 28x38 CSS px; downscaling large scans once into a WeakMap avoids
+// pinning dozens of full-resolution manga bitmaps inside the sidebar DOM.
+function pageThumbnailSrc(page) {
+  const image = page?.image
+  if (!image?.naturalWidth || !image.naturalHeight || image.naturalWidth <= 160) return page?.url ?? ""
+  const cached = pageThumbnails.get(image)
+  if (cached) return cached
+  try {
+    const targetW = 64
+    const targetH = Math.max(1, Math.min(128, Math.round((image.naturalHeight / image.naturalWidth) * targetW)))
+    const canvas = document.createElement("canvas")
+    canvas.width = targetW
+    canvas.height = targetH
+    canvas.getContext("2d").drawImage(image, 0, 0, targetW, targetH)
+    const dataUrl = canvas.toDataURL("image/png")
+    pageThumbnails.set(image, dataUrl)
+    return dataUrl
+  } catch {
+    return page?.url ?? ""
+  }
+}
 // The export summary describes the selected profile; a project switch can change that selection
 // without a change event, so onProjectSwitch runs the summary refresh once the export UI exists.
 let syncExportProfileSummary = () => {}
@@ -820,6 +844,7 @@ function syncProjectActions() {
   byId("images").disabled = projectBusy()
   byId("script-file").disabled = projectBusy()
   syncHistoryPanel()
+  syncLayers()
 }
 
 let chat
@@ -922,48 +947,65 @@ function renderPages() {
   if (byId("open-webtoon")) byId("open-webtoon").disabled = projectBusy() || !count
   const sidebarEl = document.querySelector(".sidebar")
   if (sidebarEl) sidebarEl.dataset.hasPages = String(count > 0)
-  byId("pages").replaceChildren(...state.pages.map((page, index) => {
-    const li = document.createElement("li")
-    if (state.selectedPageIds.has(page.id)) li.classList.add("page-selected")
-    if (current === index) li.dataset.current = "true"
-    const check = document.createElement("input")
-    check.type = "checkbox"
-    check.className = "page-check"
-    check.checked = state.selectedPageIds.has(page.id)
-    check.setAttribute("aria-label", `Chọn ${page.name} để thao tác hàng loạt`)
-    check.dataset.focusKey = "page-check:" + page.id
-    check.onchange = () => togglePageSelection(page)
-    const thumb = document.createElement("img")
-    thumb.className = "page-thumb"
-    thumb.alt = ""
-    thumb.loading = "lazy"
-    thumb.decoding = "async"
-    if (page.url) thumb.src = page.url
-    const button = listButton(`${index + 1}. ${page.name}`, (event) => pageNameClick(page, event))
-    button.className = "page-name"
-    button.dataset.focusKey = "page:" + page.id
-    button.dataset.pageId = page.id
-    if (current === index) button.setAttribute("aria-current", "true")
-    const up = listButton("↑", () => movePage(index, -1), "Đưa lên " + page.name)
-    up.disabled = index === 0 || projectBusy()
-    up.id = "move-" + page.id + "--1"
-    up.dataset.focusKey = "page-up:" + page.id
-    const down = listButton("↓", () => movePage(index, 1), "Đưa xuống " + page.name)
-    down.disabled = index === count - 1 || projectBusy()
-    down.id = "move-" + page.id + "-1"
-    down.dataset.focusKey = "page-down:" + page.id
-    const remove = listButton("×", () => removePage(index), "Bỏ " + page.name)
-    remove.disabled = projectBusy()
-    remove.dataset.focusKey = "page-remove:" + page.id
-    const job = document.createElement("span")
-    job.className = "page-job"
-    job.dataset.state = page.translationJob?.state ?? "pending"
-    job.textContent = translationLabel(page, settings)
-    li.append(check, thumb, button, up, down, remove, job)
-    return li
-  }))
+  const busy = projectBusy()
+  const nextPagesSig = JSON.stringify([
+    current,
+    busy,
+    state.pages.map((page) => [
+      page.id,
+      page.name,
+      page.url ?? "",
+      state.selectedPageIds.has(page.id),
+      page.translationJob?.state ?? "pending",
+      translationLabel(page, settings),
+    ]),
+  ])
+  if (nextPagesSig !== pagesListSignature) {
+    pagesListSignature = nextPagesSig
+    byId("pages").replaceChildren(...state.pages.map((page, index) => {
+      const li = document.createElement("li")
+      if (state.selectedPageIds.has(page.id)) li.classList.add("page-selected")
+      if (current === index) li.dataset.current = "true"
+      const check = document.createElement("input")
+      check.type = "checkbox"
+      check.className = "page-check"
+      check.checked = state.selectedPageIds.has(page.id)
+      check.setAttribute("aria-label", `Chọn ${page.name} để thao tác hàng loạt`)
+      check.dataset.focusKey = "page-check:" + page.id
+      check.onchange = () => togglePageSelection(page)
+      const thumb = document.createElement("img")
+      thumb.className = "page-thumb"
+      thumb.alt = ""
+      thumb.loading = "lazy"
+      thumb.decoding = "async"
+      const thumbSrc = pageThumbnailSrc(page)
+      if (thumbSrc) thumb.src = thumbSrc
+      const button = listButton(`${index + 1}. ${page.name}`, (event) => pageNameClick(page, event))
+      button.className = "page-name"
+      button.dataset.focusKey = "page:" + page.id
+      button.dataset.pageId = page.id
+      if (current === index) button.setAttribute("aria-current", "true")
+      const up = listButton("↑", () => movePage(index, -1), "Đưa lên " + page.name)
+      up.disabled = index === 0 || busy
+      up.id = "move-" + page.id + "--1"
+      up.dataset.focusKey = "page-up:" + page.id
+      const down = listButton("↓", () => movePage(index, 1), "Đưa xuống " + page.name)
+      down.disabled = index === count - 1 || busy
+      down.id = "move-" + page.id + "-1"
+      down.dataset.focusKey = "page-down:" + page.id
+      const remove = listButton("×", () => removePage(index), "Bỏ " + page.name)
+      remove.disabled = busy
+      remove.dataset.focusKey = "page-remove:" + page.id
+      const job = document.createElement("span")
+      job.className = "page-job"
+      job.dataset.state = page.translationJob?.state ?? "pending"
+      job.textContent = translationLabel(page, settings)
+      li.append(check, thumb, button, up, down, remove, job)
+      return li
+    }))
+    restoreFocus()
+  }
   syncPageBulkBar()
-  restoreFocus()
 }
 
 // The bulk bar stays reachable even with nothing selected so select-all/clear are always one Tab
@@ -1027,11 +1069,16 @@ function syncSplitCompare(page) {
     const source = scanSourceImage(page, { showCleanup: false })
     const w = source.naturalWidth
     const h = source.naturalHeight
-    if (compareCanvas.width !== w || compareCanvas.height !== h) {
+    if (compareCanvasSource !== source || compareCanvas.width !== w || compareCanvas.height !== h) {
       compareCanvas.width = w
       compareCanvas.height = h
+      compareCanvas.getContext("2d").drawImage(source, 0, 0)
+      compareCanvasSource = source
     }
-    compareCanvas.getContext("2d").drawImage(source, 0, 0)
+  } else if (compareCanvasSource || compareCanvas.width > 1 || compareCanvas.height > 1) {
+    compareCanvasSource = null
+    compareCanvas.width = 1
+    compareCanvas.height = 1
   }
 }
 
@@ -1126,11 +1173,18 @@ function freezeCleanup(box) {
 
 function renderCleanupOverlay() {
   const canvas = byId("cleanup-overlay")
-  canvas.width = pageCanvas.width
-  canvas.height = pageCanvas.height
   const box = selectedBox()
   const tool = byId("cleanup-tool").value
-  if (!box || !["region", "erase", "restore"].includes(tool)) return
+  if (!box || !["region", "erase", "restore"].includes(tool)) {
+    if (canvas.width > 1 || canvas.height > 1) {
+      canvas.width = 1
+      canvas.height = 1
+    }
+    overlays.querySelector(".cleanup-region")?.remove()
+    return
+  }
+  canvas.width = pageCanvas.width
+  canvas.height = pageCanvas.height
   const rect = cleanupRectangle(box)
   const left = Math.floor(rect.x * canvas.width)
   const top = Math.floor(rect.y * canvas.height)
@@ -1491,6 +1545,7 @@ byId("webtoon-stitch-run")?.addEventListener("click", async () => {
   renderPages()
   status(msg("status.webtoon.stitching", { from: startIdx + 1, to: endIdx + 1 }))
   try {
+    const { stitchPagesVertically } = await import("./webtoon.js")
     const subset = state.pages.slice(startIdx, endIdx + 1)
     const files = await stitchPagesVertically(subset, { maxPages: pageLimit - (state.pages.length - subset.length) })
     const decoded = []
@@ -1521,6 +1576,7 @@ byId("webtoon-slice-run")?.addEventListener("click", async () => {
   renderPages()
   status(msg("status.webtoon.slicing", { name: page.name }))
   try {
+    const { smartSlicePageImage } = await import("./webtoon.js")
     const files = await smartSlicePageImage(page, { targetHeight, profile })
     if (!files.length) {
       status(msg("status.webtoon.sliceUnneeded"))
@@ -1824,6 +1880,9 @@ async function importPages(files) {
     }
     if (loaded.length) checkpoint(undefined, { label: `Thêm ${loaded.length} ảnh vào chương`, kind: "page" })
     state.pages.push(...loaded)
+    // Clear the importing flag before the post-import render so controls (including the layer stack)
+    // render in their enabled state on the first pass instead of waiting for a second pass.
+    state.importing = false
     if (loaded.length && !selectedPage()) selectPage(loaded[0])
     else render()
     if (rejected.length) {
