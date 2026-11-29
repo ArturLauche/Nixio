@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { chromium } from "playwright"
 import { decodePng } from "./lib/png.mjs"
 import { BASELINE_APPROVAL_ENV, compareImages, createDiffImage, resolvePlatform, updateRefusal } from "./lib/visual-diff.mjs"
-import { CANONICAL_FAMILIES, FONT_CONFIG_FILE, formatFamilies, unexpectedFamilies } from "./lib/visual-fonts.mjs"
+import { CANONICAL_FAMILIES, CANONICAL_MONO_FAMILY, CANONICAL_SANS_FAMILY, FONT_CONFIG_FILE, formatFamilies, unexpectedFamilies } from "./lib/visual-fonts.mjs"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 const config = JSON.parse(await readFile(path.join(root, "test/visual/config.json"), "utf8"))
@@ -111,15 +111,20 @@ async function capture(browser, view) {
       const url = new URL(route.request().url())
       return url.origin === new URL(base).origin ? route.continue() : route.abort()
     })
-    await context.addInitScript((theme) => {
+    await context.addInitScript(({ theme, sans, mono }) => {
       try { localStorage.setItem("khung-thoai-theme", theme) } catch { /* ignore storage errors */ }
       // Keep autosave and recovery state out of the screenshot: a fresh context already has no
       // snapshot, and this also removes the 20s autosave timer as a variance source on slow runners.
       try { Object.defineProperty(globalThis, "indexedDB", { value: undefined, configurable: true }) } catch { /* ignore */ }
       const style = document.createElement("style")
-      style.textContent = "*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}"
+      // Name the pinned families through the app's own variables. Letting fontconfig expand the
+      // generic keyword is not enough: fontconfig 2.17 on the Ubuntu runner kept its own
+      // sans-serif preference even with the pin included, while 2.15 on Debian honoured it, so
+      // asking for the family by name is the part that is independent of the host's fontconfig.
+      style.textContent = "*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}" +
+        `:root:root{--font-sans:"${sans}";--font-mono:"${mono}"}`
       document.addEventListener("DOMContentLoaded", () => document.head.append(style), { once: true })
-    }, view.theme)
+    }, { theme: view.theme, sans: CANONICAL_SANS_FAMILY, mono: CANONICAL_MONO_FAMILY })
     const page = await context.newPage()
     const pageErrors = []
     page.on("pageerror", (error) => pageErrors.push(error.message))
