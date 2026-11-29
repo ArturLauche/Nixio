@@ -93,8 +93,38 @@ async function platformFonts(context, page) {
   }
 }
 
+// The capture fontconfig can disagree with the shell's, so record what it resolves: a font
+// failure on a runner is then readable from the log instead of reproduced on another machine.
+function fcMatchSummary(configFile) {
+  if (process.platform !== "linux") return "fc-match: not on this platform"
+  const env = { ...process.env, FONTCONFIG_FILE: configFile }
+  const resolved = CANONICAL_FAMILIES.map((family) => {
+    const match = spawnSync("fc-match", ["-f", "%{family}", family], { env, encoding: "utf8" })
+    return family + " -> " + (match.stdout?.trim() || match.error?.message || "fc-match missing")
+  })
+  return "fc-match: " + resolved.join("; ")
+}
+
 function fontNote(fonts) {
   return "; fonts: " + formatFamilies([...fonts])
+}
+
+// When a view draws an unexpected family, the useful question is what the renderer can see: a
+// family Chromium cannot resolve silently falls back, and the fallback's width is the evidence.
+async function fontProbe(page) {
+  return page.evaluate((families) => {
+    const canvas = document.createElement("canvas")
+    const context = canvas.getContext("2d")
+    const reference = "HALFTONE Nixio 0123456789"
+    const widths = {}
+    for (const family of families) {
+      context.font = `13px ${family}`
+      widths[family] = Math.round(context.measureText(reference).width * 100) / 100
+    }
+    context.font = "13px serif"
+    widths.serif = Math.round(context.measureText(reference).width * 100) / 100
+    return { widths, available: Object.fromEntries(families.map((family) => [family, document.fonts.check(`13px ${family}`)])) }
+  }, [...CANONICAL_FAMILIES.map((family) => JSON.stringify(family)), "sans-serif", "monospace"])
 }
 
 async function capture(browser, view) {
@@ -144,7 +174,8 @@ async function capture(browser, view) {
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))
     if (pageErrors.length) throw new Error(view.name + " raised page errors: " + pageErrors.join("; "))
     const fonts = await platformFonts(context, page)
-    return { screenshot: await page.screenshot({ animations: "disabled", caret: "hide", fullPage: false }), fonts }
+    const probe = await fontProbe(page)
+    return { screenshot: await page.screenshot({ animations: "disabled", caret: "hide", fullPage: false }), fonts, probe }
   } finally {
     await context.close()
   }
@@ -180,7 +211,7 @@ try {
     }
   }
   for (const view of config.views) {
-    const { screenshot, fonts } = await capture(browser, view)
+    const { screenshot, fonts, probe } = await capture(browser, view)
     const actual = decodePng(screenshot)
     const baselinePath = path.join(baselineDirectory, view.name + ".png")
     const usedFonts = Object.fromEntries(fonts)
@@ -191,8 +222,8 @@ try {
       if (update) throw new Error("Refusing to write a baseline from unpinned fonts: " + reason)
       failures++
       await writeFile(path.join(artifactDirectory, view.name + ".actual.png"), screenshot)
-      console.error("FAIL " + reason)
-      entries.push({ view: view.name, pass: false, reason, fonts: usedFonts, baseline: path.relative(root, baselinePath) })
+      console.error("FAIL " + reason + " Pinned widths: " + JSON.stringify(probe) + ". " + fcMatchSummary(fontConfig))
+      entries.push({ view: view.name, pass: false, reason, fonts: usedFonts, probe, baseline: path.relative(root, baselinePath) })
       continue
     }
     if (update) {
