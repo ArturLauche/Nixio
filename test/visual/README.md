@@ -16,9 +16,14 @@ These screenshots catch layout, theme and library regressions that unit tests ca
 
 Glyph metrics decide every wrap point, so a host whose fonts differ from the capture host produces a different layout from the same commit. The UI names `Inter`, `Segoe UI`, `Roboto` and `Noto Sans`, and after that stack landed the Ubuntu runner picked a narrower Arial-metric family than the Debian machine that captured the baselines: block positions moved by up to 10 px and roughly 8% of the viewport pixels differed while every box, image and colour was correct.
 
-`test/visual/fontconfig.conf` removes that axis. Chromium is launched with `FONTCONFIG_FILE` pointing at it, and it resolves every family the app can name, plus the generic keywords, to DejaVu Sans / DejaVu Sans Mono. The harness then reads back the families Chromium actually used through `CSS.getPlatformFontsForNode` and fails a view that drew a glyph with anything else, so a new family in `--font-sans` cannot silently start depending on the host. `test/visual-fonts.test.js` also fails when `src/style.css` names a family the config does not pin.
+Two layers remove that axis:
 
-The runner installs `fonts-dejavu-core` and `fonts-dejavu-mono` before capture and asserts both resolve, because a runner without them would fall back to its own fonts again. Any host that renders the same pinned families compares byte-for-byte; `report.json` records the families and glyph counts per view, so a surprising diff can be traced to its fonts.
+- The capture sets `--font-sans` and `--font-mono` as inline custom properties on the root element, naming DejaVu Sans and DejaVu Sans Mono. An inline property cannot be outranked by a selector, so the app draws the pinned family by name instead of leaving the generic keyword to the host.
+- `test/visual/fontconfig.conf` is applied through `FONTCONFIG_FILE` and resolves every family the app can name, plus the generic keywords, to those two families. It covers glyph fallback and any family an app rule names directly. It is not sufficient on its own: fontconfig 2.15 on Debian honours a prepend on `sans-serif`, fontconfig 2.17 on the Ubuntu runner kept its own preference and asked for Liberation Sans instead.
+
+Pixels remain the verdict. A mismatch fails the comparison and the failure line prints the widths Chromium measures for the pinned families, the platform font list, and what `fc-match` resolves with the capture environment, so a font change can be diagnosed from the log instead of reproduced on another machine. The platform font list is advisory only: Chromium can keep reporting the family a node used before the inline property re-resolved it, which once reported Liberation Sans for a capture that had in fact drawn DejaVu Sans.
+
+`test/visual-fonts.test.js` fails when `src/style.css` names a family `test/visual/fontconfig.conf` does not pin, so a new family cannot quietly start depending on the host. The runner installs `fonts-dejavu-core` and `fonts-dejavu-mono` before capture and asserts both resolve; `report.json` records the measured widths and families per view.
 
 ## Canonical environment
 

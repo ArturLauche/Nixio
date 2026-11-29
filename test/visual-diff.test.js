@@ -138,11 +138,15 @@ test("visual capture pins text, colour and font rendering so a baseline is compa
   assert.match(script, /--disable-lcd-text/)
   assert.match(script, /--force-color-profile=srgb/)
   assert.match(script, /args: launchArgs/)
-  // The font set is pinned through FONTCONFIG_FILE, verified per view, and recorded in the report.
+  // The font set is pinned through FONTCONFIG_FILE, named directly as inline custom properties on
+  // the root element (fontconfig 2.17 does not honour a prepend on the generic family, and the
+  // runner did not honour a stylesheet rule), verified per view, and recorded in the report.
   assert.match(script, /env: \{ \.\.\.process\.env, FONTCONFIG_FILE: fontConfig \}/)
+  assert.match(script, /style\.setProperty\("--font-sans", `"\$\{sans\}"`\)/)
+  assert.match(script, /style\.setProperty\("--font-mono", `"\$\{mono\}"`\)/)
+  assert.match(script, /sans: CANONICAL_SANS_FAMILY, mono: CANONICAL_MONO_FAMILY/)
   assert.match(script, /launchArgs,\n\s+fontConfig: FONT_CONFIG_FILE,\n\s+fonts: CANONICAL_FAMILIES,/)
-  assert.match(script, /unexpectedFamilies\(\[\.\.\.fonts\.keys\(\)\]\)/)
-  assert.match(script, /fonts: usedFonts/)
+  assert.match(script, /fonts: usedFonts, probe/)
   const readme = await readFile(path.join(root, "test/visual/README.md"), "utf8")
   assert.match(readme, /--disable-lcd-text/)
   assert.match(readme, /## Font pin[\s\S]*?FONTCONFIG_FILE/)
