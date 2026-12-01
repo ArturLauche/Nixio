@@ -1803,12 +1803,13 @@ export function setupChat({
         signal: activeController.signal,
         accounting,
       })
-      if (!res.compacted) {
-        setStatus(t("agent.compact.short"))
-        return
-      }
+
       if (res.budgetBlocked) {
         setStatus(res.message)
+        return
+      }
+      if (!res.compacted) {
+        setStatus(t("agent.compact.short"))
         return
       }
       chatHistory = res.history

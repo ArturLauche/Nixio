@@ -39,7 +39,7 @@ import {
 } from "./page-selection.js"
 import { outlineMarks, showsTransformHandles } from "./selection.js"
 import {
-  clampRect, geometryFromPixels, geometryPixels, resizeHandleLabel, resizeHandles, rotationHandleLabel,
+  clampRect, geometryPixels, resizeHandleLabel, resizeHandles, rotationHandleLabel,
 } from "./keyboard-geometry.js"
 import { applyBoxText, boxLabel, boxTextError } from "./box-text.js"
 import { createTranslationMemoryStore } from "./translation-memory.js"
@@ -51,7 +51,7 @@ import { translationLabel, translationSignature } from "./translation.js"
 import { resumePending } from "./incremental-translation.js"
 import { allFonts, loadCustomFont, registerFontName, restoreCustomFonts } from "./fonts.js"
 import { alignBoxes, distributeBoxes, duplicateBox, reorderBox } from "./tools.js"
-import { cleanRawPageImage, cleanRawPixels, despeckleRadius } from "./raw-cleanup.js"
+import { cleanRawPageImage, cleanRawPixels, cleanupStrengthPercent, despeckleRadius } from "./raw-cleanup.js"
 import { createNotificationCenter } from "./notifications.js"
 import {
   APP_VERSION,
@@ -1538,7 +1538,7 @@ async function runCleanRawChapter(options = { strength: 0.7, denoise: true, shar
 const rawDialog = byId("raw-cleanup-dialog")
 let rawPreviewSource = null
 function readRawDialogOptions() {
-  const strength = clamp((Number(byId("raw-strength")?.value) ?? 70) / 100, 0, 1)
+  const strength = clamp(cleanupStrengthPercent(byId("raw-strength")?.value) / 100, 0, 1)
   return {
     strength,
     denoise: Boolean(byId("raw-denoise")?.checked),
