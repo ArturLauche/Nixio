@@ -68,6 +68,7 @@ function createWindow() {
     show: false,
     autoHideMenuBar: true,
     title: "Nixio",
+    icon: path.join(__dirname, "assets", "icon.png"),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -111,6 +112,7 @@ function start(context) {
 }
 
 function startApplication() {
+  if (process.platform === "darwin") app.dock.setIcon(path.join(__dirname, "assets", "icon.png"))
   const workerOptions = boot.worker
     ? { ocrDirectory: path.join(process.resourcesPath, "native-worker", "ocr") }
     : {}
