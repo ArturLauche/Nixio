@@ -85,6 +85,7 @@ import { CREDENTIAL_SETTINGS_CODES, migrateLegacyCredentials } from "./credentia
 import { createUsageLedger } from "./token-accounting.js"
 import { setupCommandPalette } from "./controllers/command-palette.js"
 import { setupSettingsModels } from "./controllers/settings-models.js"
+import { setupSettings } from "./controllers/settings.js"
 import { buildNixioCommands, nixioCommandContext } from "./nixio-commands.js"
 
 const history = new EditHistory()
@@ -870,6 +871,8 @@ let chat
 // The settings screen's model catalogue (src/controllers/settings-models.js); the composer reads it
 // through `readModelChoices` once both controllers exist.
 let settingsModels = null
+// The settings view shell (src/controllers/settings.js): tabs, filter, About version.
+let settingsView = null
 function syncTranslationActions() {
   const settings = translation.settings()
   byId("resume-translation").disabled = projectBusy() || !resumePending(state.pages, settings)
@@ -2546,6 +2549,7 @@ refreshLocaleViews = () => {
   dialogs?.renderFindResults()
   chat?.refreshWelcome?.()
   settingsModels?.render()
+  settingsView?.applyFilter()
 }
 const notify = (options) => notifications.notify(options)
 
@@ -3000,6 +3004,10 @@ settingsModels = setupSettingsModels({
     chat?.refreshModelBadge()
   },
 })
+
+// Settings view shell: category tabs, live filter and the About version line. The controls inside
+// stay owned by their own controllers (locale, theme, credentials, model catalogue).
+settingsView = setupSettings({ byId })
 
 // The bulk bar's five actions reuse the single-page/chapter paths: translation goes through the
 // same processPages job as "Dịch cả lượt", export through the ZIP dialog's page list, and the

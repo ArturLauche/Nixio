@@ -1236,6 +1236,125 @@ details.view-section[open] > summary::before {
   padding: var(--space-1) var(--space-4) var(--space-4);
 }
 
+/* Settings view: a searchable, tabbed page like a desktop settings screen. Rows pair a label and
+   an optional hint with the control below, so the narrow sidebar never squeezes a select. */
+.settings-toolbar {
+  padding: var(--space-2) var(--space-4) 0;
+}
+
+.settings-toolbar input {
+  width: 100%;
+}
+
+.settings-tabs {
+  display: flex;
+  gap: 2px;
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.settings-tab {
+  flex: 1 1 0;
+  height: var(--control-h-sm);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.settings-tab:hover {
+  color: var(--ink);
+}
+
+.settings-tab[aria-selected="true"] {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.settings-empty {
+  padding: var(--space-5) var(--space-4);
+  font-size: var(--fs-sm);
+  text-align: center;
+}
+
+.settings-page {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.settings-group:first-child {
+  border-top: none;
+}
+
+.settings-group-title {
+  margin: 0;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.settings-subgroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.settings-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.settings-item-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-item-label {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.settings-item-hint {
+  font-size: var(--fs-xs);
+}
+
+.settings-item-control {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.settings-item-control > select,
+.settings-item-control > input {
+  width: 100%;
+}
+
+.settings-version {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.settings-catalogue {
+  margin: 0;
+}
+
 .view-body > .side-section {
   border-top: 1px solid var(--border-subtle);
 }
