@@ -342,26 +342,86 @@
       <header class="view-header">
         <h2 class="view-title" id="view-settings-title" data-i18n="ide.view.settings">Cài đặt</h2>
       </header>
-      <div class="view-body">
-        <details class="view-section" open>
-          <summary class="view-section-title" data-i18n="ide.settings.provider">Nhà cung cấp AI &amp; khóa API</summary>
-          <div class="view-section-body">
-            <label class="field" for="translation-provider">Nguồn dịch
+      <div class="settings-toolbar">
+        <input id="settings-search" type="search" autocomplete="off" spellcheck="false"
+          placeholder="Tìm trong cài đặt…" data-i18n-placeholder="settings.search.placeholder"
+          aria-label="Tìm trong cài đặt" data-i18n-aria-label="settings.search.label">
+      </div>
+      <div class="settings-tabs" role="tablist" aria-label="Nhóm cài đặt" data-i18n-aria-label="settings.tabs.label">
+        <button type="button" role="tab" id="settings-tab-general" class="settings-tab" data-settings-tab="general"
+          aria-selected="true" aria-controls="settings-page-general" tabindex="0"><span data-i18n="settings.tab.general">Chung</span></button>
+        <button type="button" role="tab" id="settings-tab-ai" class="settings-tab" data-settings-tab="ai"
+          aria-selected="false" aria-controls="settings-page-ai" tabindex="-1"><span data-i18n="settings.tab.ai">AI</span></button>
+        <button type="button" role="tab" id="settings-tab-about" class="settings-tab" data-settings-tab="about"
+          aria-selected="false" aria-controls="settings-page-about" tabindex="-1"><span data-i18n="settings.tab.about">Giới thiệu</span></button>
+      </div>
+      <p id="settings-search-empty" class="settings-empty muted" role="status" hidden data-i18n="settings.search.empty">Không có cài đặt nào khớp với tìm kiếm.</p>
+      <div class="view-body settings-pages">
+        <section class="settings-page" id="settings-page-general" data-settings-page="general" role="tabpanel" aria-labelledby="settings-tab-general">
+          <div class="settings-group">
+            <h3 class="settings-group-title" data-i18n="settings.group.general">Chung</h3>
+            <div class="settings-item" data-settings-item>
+              <div class="settings-item-head">
+                <span class="settings-item-label" data-i18n="header.locale">Ngôn ngữ giao diện</span>
+                <span class="settings-item-hint muted" data-i18n="settings.general.language.hint">Ngôn ngữ của giao diện, menu và hộp thoại.</span>
+              </div>
+              <div class="settings-item-control">
+                <select id="locale-select">
+                  <option value="vi">Tiếng Việt</option>
+                  <option value="en">English</option>
+                  <option value="ja">日本語</option>
+                </select>
+              </div>
+            </div>
+            <div class="settings-item" data-settings-item>
+              <div class="settings-item-head">
+                <span class="settings-item-label" data-i18n="ide.settings.theme">Chủ đề</span>
+                <span class="settings-item-hint muted" data-i18n="settings.general.theme.hint">Theo hệ thống sẽ đổi theo cài đặt sáng/tối của máy.</span>
+              </div>
+              <div class="settings-item-control">
+                <div class="field">
+                  <span id="theme-choice-label" class="sr-only" data-i18n="ide.settings.theme">Chủ đề</span>
+                  <div class="segmented" role="radiogroup" aria-labelledby="theme-choice-label">
+                    <button type="button" role="radio" aria-checked="false" data-theme-choice="dark"><span data-i18n="ide.theme.dark">Tối</span></button>
+                    <button type="button" role="radio" aria-checked="false" data-theme-choice="light"><span data-i18n="ide.theme.light">Sáng</span></button>
+                    <button type="button" role="radio" aria-checked="false" data-theme-choice="system"><span data-i18n="ide.theme.system">Hệ thống</span></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="settings-item" data-settings-item>
+              <div class="settings-item-head">
+                <span class="settings-item-label" data-i18n="settings.general.shortcuts">Phím tắt</span>
+                <span class="settings-item-hint muted" data-i18n="settings.general.shortcuts.hint">Xem danh sách đầy đủ phím tắt biên tập.</span>
+              </div>
+              <div class="settings-item-control">
+                <button type="button" class="button" data-proxy="open-shortcuts" data-i18n="settings.general.shortcuts.open">Mở danh sách phím tắt</button>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section class="settings-page" id="settings-page-ai" data-settings-page="ai" role="tabpanel" aria-labelledby="settings-tab-ai" hidden>
+          <div class="settings-group">
+            <h3 class="settings-group-title" data-i18n="ide.settings.provider">Nhà cung cấp AI &amp; khóa API</h3>
+            <label class="field" for="translation-provider" data-settings-item>
+              <span data-i18n="settings.provider.source">Nguồn dịch</span>
               <select id="translation-provider">
                 <option value="gemini">Gemini API</option>
                 <option value="openai">OpenAI-compatible / Local LLM</option>
               </select>
             </label>
-            <div id="gemini-fields">
-              <label class="field" for="gemini-key">Khóa API
-                <input id="gemini-key" type="password" autocomplete="off" spellcheck="false">
-              </label>
-              <div id="gemini-key-actions" class="credential-actions" hidden>
-                <button type="button" id="gemini-key-save" class="button">Lưu khóa</button>
-                <button type="button" id="gemini-key-remove" class="button">Xóa khóa</button>
+            <div id="gemini-fields" class="settings-subgroup">
+              <div class="settings-item" data-settings-item>
+                <label class="field" for="gemini-key">Khóa API
+                  <input id="gemini-key" type="password" autocomplete="off" spellcheck="false">
+                </label>
+                <div id="gemini-key-actions" class="credential-actions" hidden>
+                  <button type="button" id="gemini-key-save" class="button">Lưu khóa</button>
+                  <button type="button" id="gemini-key-remove" class="button">Xóa khóa</button>
+                </div>
+                <p id="gemini-key-status" class="credential-status" role="status" aria-live="polite"></p>
               </div>
-              <p id="gemini-key-status" class="credential-status" role="status" aria-live="polite"></p>
-              <label class="field" for="gemini-model">Model
+              <label class="field" for="gemini-model" data-settings-item>Model
                 <select id="gemini-model">
                   <option value="auto">Tự động</option>
                   <option value="gemini-3.1-flash-lite">3.1 Flash-Lite</option>
@@ -369,8 +429,8 @@
                 </select>
               </label>
             </div>
-            <div id="openai-fields" hidden>
-              <label class="field" for="llm-preset">Cấu hình nhanh
+            <div id="openai-fields" class="settings-subgroup" hidden>
+              <label class="field" for="llm-preset" data-settings-item>Cấu hình nhanh
                 <select id="llm-preset">
                   <option value="ollama">Ollama cục bộ (localhost:11434)</option>
                   <option value="lmstudio">LM Studio (localhost:1234)</option>
@@ -379,81 +439,93 @@
                   <option value="custom">Tùy chỉnh (Hy-MT2 / vLLM / khác)</option>
                 </select>
               </label>
-              <label class="field" for="llm-base-url">Base URL
+              <label class="field" for="llm-base-url" data-settings-item>Base URL
                 <input id="llm-base-url" type="url" value="http://localhost:11434/v1" placeholder="http://localhost:11434/v1">
               </label>
-              <label class="field" for="llm-model">Tên Model
+              <label class="field" for="llm-model" data-settings-item>Tên Model
                 <input id="llm-model" type="text" list="llm-model-list" autocomplete="off" spellcheck="false" placeholder="qwen2.5:7b, hy-mt2-manga, gpt-4o-mini">
               </label>
               <datalist id="llm-model-list"></datalist>
-              <label class="field" for="llm-key">API Key (trống nếu chạy cục bộ)
-                <input id="llm-key" type="password" autocomplete="off" spellcheck="false">
+              <div class="settings-item" data-settings-item>
+                <label class="field" for="llm-key">API Key (trống nếu chạy cục bộ)
+                  <input id="llm-key" type="password" autocomplete="off" spellcheck="false">
+                </label>
+                <div id="llm-key-actions" class="credential-actions" hidden>
+                  <button type="button" id="llm-key-save" class="button">Lưu khóa</button>
+                  <button type="button" id="llm-key-remove" class="button">Xóa khóa</button>
+                </div>
+                <p id="llm-key-status" class="credential-status" role="status" aria-live="polite"></p>
+              </div>
+            </div>
+          </div>
+          <div class="settings-group">
+            <h3 class="settings-group-title" data-i18n="settings.group.model">Model &amp; suy luận</h3>
+            <div class="settings-item" data-settings-item>
+              <div class="settings-item-head">
+                <span class="settings-item-label" data-i18n="settings.effort">Mức suy luận AI</span>
+                <span class="settings-item-hint muted" data-i18n="settings.effort.help">Áp dụng cho lượt chat tiếp theo trên model có hỗ trợ. Mức cao có thể tốn thêm token.</span>
+              </div>
+              <div class="settings-item-control">
+                <select id="chat-effort">
+                  <option value="" data-i18n="settings.effort.default">Theo model</option>
+                  <option value="low" data-i18n="settings.effort.low">Thấp</option>
+                  <option value="medium" data-i18n="settings.effort.medium">Vừa</option>
+                  <option value="high" data-i18n="settings.effort.high">Cao</option>
+                </select>
+              </div>
+            </div>
+          </div>
+          <details class="view-section settings-catalogue" data-settings-item>
+            <summary class="view-section-title" data-i18n="settings.model.title">Model &amp; nhà cung cấp tùy chỉnh</summary>
+            <div class="view-section-body">
+              <p class="muted" data-i18n="settings.model.intro">Danh mục endpoint và model dùng chung cho Dịch lẫn Trợ lý AI. Khóa API vẫn nằm trong kho bảo mật, tệp cấu hình không chứa khóa.</p>
+              <label class="field" for="model-config-provider"><span data-i18n="settings.model.provider">Nhà cung cấp trong danh mục</span>
+                <select id="model-config-provider"></select>
               </label>
-              <div id="llm-key-actions" class="credential-actions" hidden>
-                <button type="button" id="llm-key-save" class="button">Lưu khóa</button>
-                <button type="button" id="llm-key-remove" class="button">Xóa khóa</button>
+              <label class="field" for="model-config-model"><span data-i18n="settings.model.model">Model</span>
+                <input id="model-config-model" type="text" list="model-config-model-list" autocomplete="off" spellcheck="false" placeholder="Chọn hoặc gõ tên model" data-i18n-placeholder="settings.model.modelHint">
+              </label>
+              <datalist id="model-config-model-list"></datalist>
+              <button type="button" id="model-config-apply" class="button full" data-i18n="settings.model.apply">Áp dụng cho Dịch &amp; Trợ lý AI</button>
+              <label class="field" for="model-config-json"><span data-i18n="settings.model.file">Tệp cấu hình (JSON)</span>
+                <textarea id="model-config-json" rows="10" spellcheck="false"></textarea>
+              </label>
+              <p id="model-config-source" class="muted"></p>
+              <div class="form-actions">
+                <button type="button" id="model-config-save" class="button primary" data-i18n="settings.model.save">Lưu cấu hình</button>
+                <button type="button" id="model-config-export" class="button" data-i18n="settings.model.export">Xuất JSON</button>
+                <button type="button" id="model-config-import" class="button" data-i18n="settings.model.import">Nhập JSON</button>
+                <button type="button" id="model-config-reload" class="button" data-i18n="settings.model.reload">Nạp lại từ tệp</button>
+                <button type="button" id="model-config-reset" class="button" data-i18n="settings.model.reset">Khôi phục mặc định</button>
               </div>
-              <p id="llm-key-status" class="credential-status" role="status" aria-live="polite"></p>
+              <input id="model-config-file" type="file" accept="application/json,.json" hidden>
+              <p id="model-config-status" class="credential-status" role="status" aria-live="polite"></p>
             </div>
-          </div>
-        </details>
-        <details class="view-section" open>
-          <summary class="view-section-title" data-i18n="settings.model.title">Model &amp; nhà cung cấp tùy chỉnh</summary>
-          <div class="view-section-body">
-            <p class="muted" data-i18n="settings.model.intro">Danh mục endpoint và model dùng chung cho Dịch lẫn Trợ lý AI. Khóa API vẫn nằm trong kho bảo mật, tệp cấu hình không chứa khóa.</p>
-            <label class="field" for="model-config-provider"><span data-i18n="settings.model.provider">Nhà cung cấp trong danh mục</span>
-              <select id="model-config-provider"></select>
-            </label>
-            <label class="field" for="model-config-model"><span data-i18n="settings.model.model">Model</span>
-              <input id="model-config-model" type="text" list="model-config-model-list" autocomplete="off" spellcheck="false" placeholder="Chọn hoặc gõ tên model" data-i18n-placeholder="settings.model.modelHint">
-            </label>
-            <datalist id="model-config-model-list"></datalist>
-            <button type="button" id="model-config-apply" class="button full" data-i18n="settings.model.apply">Áp dụng cho Dịch &amp; Trợ lý AI</button>
-            <label class="field" for="model-config-json"><span data-i18n="settings.model.file">Tệp cấu hình (JSON)</span>
-              <textarea id="model-config-json" rows="10" spellcheck="false"></textarea>
-            </label>
-            <p id="model-config-source" class="muted"></p>
-            <div class="form-actions">
-              <button type="button" id="model-config-save" class="button primary" data-i18n="settings.model.save">Lưu cấu hình</button>
-              <button type="button" id="model-config-export" class="button" data-i18n="settings.model.export">Xuất JSON</button>
-              <button type="button" id="model-config-import" class="button" data-i18n="settings.model.import">Nhập JSON</button>
-              <button type="button" id="model-config-reload" class="button" data-i18n="settings.model.reload">Nạp lại từ tệp</button>
-              <button type="button" id="model-config-reset" class="button" data-i18n="settings.model.reset">Khôi phục mặc định</button>
+          </details>
+        </section>
+        <section class="settings-page" id="settings-page-about" data-settings-page="about" role="tabpanel" aria-labelledby="settings-tab-about" hidden>
+          <div class="settings-group">
+            <h3 class="settings-group-title" data-i18n="settings.group.about">Giới thiệu</h3>
+            <div class="settings-item" data-settings-item>
+              <div class="settings-item-head">
+                <span class="settings-item-label" data-i18n="settings.about.version">Phiên bản</span>
+                <span class="settings-item-hint muted" data-i18n="settings.about.version.hint">Phiên bản Nixio đang chạy trên máy này.</span>
+              </div>
+              <div class="settings-item-control">
+                <span id="settings-version" class="settings-version"></span>
+              </div>
             </div>
-            <input id="model-config-file" type="file" accept="application/json,.json" hidden>
-            <p id="model-config-status" class="credential-status" role="status" aria-live="polite"></p>
-          </div>
-        </details>
-        <details class="view-section" open>
-          <summary class="view-section-title" data-i18n="ide.settings.interface">Giao diện</summary>
-          <div class="view-section-body">
-            <label class="field" for="locale-select"><span data-i18n="header.locale">Ngôn ngữ giao diện</span>
-              <select id="locale-select">
-                <option value="vi">Tiếng Việt</option>
-                <option value="en">English</option>
-                <option value="ja">日本語</option>
-              </select>
-            </label>
-    <label class="field" for="chat-effort">
-      <span data-i18n="settings.effort">Mức suy luận AI</span>
-      <select id="chat-effort" aria-describedby="effort-help">
-        <option value="" data-i18n="settings.effort.default">Theo model</option>
-        <option value="low" data-i18n="settings.effort.low">Thấp</option>
-        <option value="medium" data-i18n="settings.effort.medium">Vừa</option>
-        <option value="high" data-i18n="settings.effort.high">Cao</option>
-      </select>
-    </label>
-    <p id="effort-help" class="muted" data-i18n="settings.effort.help">Áp dụng cho lượt chat tiếp theo trên model có hỗ trợ. Mức cao có thể tốn thêm token.</p>
-            <div class="field">
-              <span id="theme-choice-label" data-i18n="ide.settings.theme">Chủ đề</span>
-              <div class="segmented" role="radiogroup" aria-labelledby="theme-choice-label">
-                <button type="button" role="radio" aria-checked="false" data-theme-choice="dark"><span data-i18n="ide.theme.dark">Tối</span></button>
-                <button type="button" role="radio" aria-checked="false" data-theme-choice="light"><span data-i18n="ide.theme.light">Sáng</span></button>
-                <button type="button" role="radio" aria-checked="false" data-theme-choice="system"><span data-i18n="ide.theme.system">Hệ thống</span></button>
+            <div class="settings-item" data-settings-item>
+              <div class="settings-item-head">
+                <span class="settings-item-label" data-i18n="settings.about.update">Cập nhật</span>
+                <span class="settings-item-hint muted" data-i18n="settings.about.update.hint">Kiểm tra phiên bản mới và mở hộp thoại cập nhật.</span>
+              </div>
+              <div class="settings-item-control">
+                <button type="button" class="button" data-proxy="check-update" data-i18n="settings.about.update.check">Kiểm tra cập nhật</button>
               </div>
             </div>
           </div>
-        </details>
+        </section>
       </div>
     </section>
       </div>
