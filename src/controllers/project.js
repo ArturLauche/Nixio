@@ -892,13 +892,28 @@ export function setupProjects({
     if (!webAutosaving) flushQueuedWebAutosave()
   }
 
+  // Work that exists before the first page is imported (a pasted script, a glossary, a style
+  // guide, remembered pairs, triage decisions or changed settings) is session content too: the
+  // desktop worker autosaves it, so the browser snapshot must not wait for an image to exist.
+  function hasSessionContent() {
+    return Boolean(
+      state.pages.length ||
+      state.queue.length ||
+      state.styleGuide ||
+      state.templateId ||
+      translationMemory?.size ||
+      qaReview?.size ||
+      projectSettings.some(({ value }, index) => value !== defaultProjectSettings[index]),
+    )
+  }
+
   async function webAutosave({ fallback = false } = {}) {
     if (nativeReady && !fallback) return false
     if (
       webAutosaving ||
       projectBusy() ||
       hasGesture() ||
-      (!state.pages.length && !fallback) ||
+      (!hasSessionContent() && !fallback) ||
       !webSnapshotDue()
     )
       return false
