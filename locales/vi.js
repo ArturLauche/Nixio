@@ -1009,5 +1009,17 @@ export const messages = {
   "ui.tool.wandTitle": "Đũa phép: bấm để bảo vệ vùng cùng màu (Alt+bấm để thêm vùng xóa, Shift+bấm để đảo vùng chọn)",
   "ui.wand.contiguous": "Chỉ vùng liền kề",
   "ui.wand.tolerance": "Dung sai",
+  "status.retouch.layerLocked": "Không thể vẽ: lớp cọ đang chọn đã khóa. Mở khóa lớp đó hoặc chọn lớp cọ khác.",
+  "status.retouch.allLocked": "Mọi nét cọ trên trang này đều nằm trong lớp đã khóa. Mở khóa lớp đó để sửa nét.",
+  "layers.action.lock": "Khóa lớp {name}",
+  "layers.action.unlock": "Mở khóa lớp {name}",
+  "layers.action.copyUnsupported": "Chỉ lớp cọ vẽ tay nhân bản được; lớp {name} vẽ chung cả trang",
+  "layers.status.copyUnsupported": "Không nhân bản được lớp \"{name}\": lớp nền và lớp chữ vẽ chung toàn trang, nên một bản sao sẽ vẽ nội dung đó hai lần.",
+  "layers.history.lock": "Khóa lớp \"{name}\"",
+  "layers.history.unlock": "Mở khóa lớp \"{name}\"",
+  "layers.status.locked": "Đã khóa lớp \"{name}\": không vẽ vào, không đổi tên, độ đục, thứ tự và không xóa được.",
+  "layers.status.unlocked": "Đã mở khóa lớp \"{name}\".",
+  "layers.status.selectedLocked": "Lớp \"{name}\" đang khóa. Mở khóa để vẽ nét cọ vào lớp này.",
+  "layers.status.strokeLocked": "Nét cọ này nằm trong lớp \"{name}\" đã khóa.",
 }
 

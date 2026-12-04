@@ -1009,5 +1009,17 @@ export const messages = {
   "ui.tool.wandTitle": "自動選択: クリックで同色領域を保護（Alt+クリックで消去範囲に追加、Shift+クリックで選択範囲を反転）",
   "ui.wand.contiguous": "隣接領域のみ",
   "ui.wand.tolerance": "許容値",
+  "status.retouch.layerLocked": "描画できません: 選択中のブラシレイヤーはロックされています。ロックを解除するか、別のブラシレイヤーを選んでください。",
+  "status.retouch.allLocked": "このページのストロークはすべてロックされたレイヤーにあります。編集するにはレイヤーのロックを解除してください。",
+  "layers.action.lock": "レイヤー {name} をロック",
+  "layers.action.unlock": "レイヤー {name} のロックを解除",
+  "layers.action.copyUnsupported": "複製できるのはブラシレイヤーだけです。{name} はページ全体を描画します",
+  "layers.status.copyUnsupported": "レイヤー「{name}」は複製できません。背景レイヤーと文字レイヤーはページ全体を描画するため、複製すると同じ内容が二重に描かれます。",
+  "layers.history.lock": "レイヤー「{name}」をロック",
+  "layers.history.unlock": "レイヤー「{name}」のロックを解除",
+  "layers.status.locked": "レイヤー「{name}」をロックしました: 描画、名前の変更、不透明度や順序の変更、削除はできません。",
+  "layers.status.unlocked": "レイヤー「{name}」のロックを解除しました。",
+  "layers.status.selectedLocked": "レイヤー「{name}」はロックされています。ストロークを描くにはロックを解除してください。",
+  "layers.status.strokeLocked": "このストロークはロックされたレイヤー「{name}」にあります。",
 }
 

@@ -60,7 +60,7 @@ Node 22.12+, `node:test` + `node:assert/strict`; tên test là câu mô tả hà
 | pipeline ảnh | `npm run benchmark` |
 
 - Không sửa test để test xanh; không thêm skip trừ khi môi trường thiếu (ví dụ thiếu `dotnet`) và phải nêu trong báo cáo.
-- Trên máy chưa build native worker (ví dụ máy không có .NET): `npm test` = 1403 test, 1360 pass, 43 skip, 0 fail. Đếm lại từ output `npm test` mỗi khi thêm test.
+- Trên máy chưa build native worker (ví dụ máy không có .NET): `npm test` = 1448 test, 1405 pass, 43 skip, 0 fail (42 test native/worker và 1 fixture benchmark; không phải test bị tắt để né lỗi). Đếm lại từ output `npm test` mỗi khi thêm test.
 
 ## 5. Commit & PR
 
@@ -92,7 +92,7 @@ Node 22.12+, `node:test` + `node:assert/strict`; tên test là câu mô tả hà
 | Vị trí | Vấn đề | Hướng xử lý |
 |---|---|---|
 | `desktop/updater-core.mjs` | `APP_VERSION` đọc từ `package.json` lúc nạp (ESM dùng chung cho main & renderer, nằm ở `desktop/` vì `src/` không được đóng gói) | Không hardcode lại số phiên bản trong code; bump `package.json` + release notes |
-| 43 test cần worker native | Bị skip khi chưa build worker (thiếu `dotnet` hoặc chưa chạy `npm run desktop:native`) | Không coi là đã kiểm chứng native |
+| 42 test cần worker native + 1 fixture benchmark | Bị skip khi chưa build worker (thiếu `dotnet` hoặc chưa chạy `npm run desktop:native`) hoặc thiếu ảnh mẫu benchmark | Không coi là đã kiểm chứng native |
 
 Đã đối chiếu tài liệu Google ngày 28/11/2026: `gemini-3.1-flash-lite` và `gemini-3.5-flash-lite` đều là model stable, không còn là lệch đã biết. Nhãn "Harness v2.5" đã được sửa thành v3 ở `src/agent-context.js` và `src/controllers/chat.js`.
 

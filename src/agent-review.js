@@ -6,7 +6,10 @@
 // project so an identical proposal is surfaced instead of being silently applied again.
 
 import { copyEditor } from "./history.js"
-import { addLayer, addStroke, cleanLayerName, ensurePageLayers, layerOpacity, layerStrokes, layerVisible, pageLayers, removeLayer } from "./layers.js"
+import {
+  addLayer, addStroke, cleanLayerName, ensurePageLayers, layerLocked, layerOpacity, layerStrokes,
+  layerVisible, pageLayers, removeLayer, setLayerLocked,
+} from "./layers.js"
 import { validateRetouchStroke } from "./retouch.js"
 import { cleanupRectangle } from "./cleanup.js"
 
@@ -20,13 +23,14 @@ export const CHANGE_FIELDS = [
 ]
 
 // Layer properties a tool may propose. A layer row addresses `layerId` instead of a box.
-export const LAYER_FIELDS = ["visible", "opacity", "name", "position"]
+export const LAYER_FIELDS = ["visible", "opacity", "name", "position", "locked"]
 
 export const LAYER_FIELD_LABELS = {
   visible: "Hiển thị",
   opacity: "Độ đục",
   name: "Tên lớp",
   position: "Thứ tự",
+  locked: "Khóa",
 }
 
 const STROKE_MODE_LABELS = { paint: "cọ vẽ", inpaint: "inpaint", erase: "tẩy", clone: "sao chép nền" }
@@ -111,13 +115,17 @@ export function changeKey(change) {
 }
 
 function snapshotLayer(layer) {
-  return { id: layer.id, kind: layer.kind, name: layer.name, visible: layerVisible(layer), opacity: layerOpacity(layer) }
+  return {
+    id: layer.id, kind: layer.kind, name: layer.name, visible: layerVisible(layer), opacity: layerOpacity(layer),
+    locked: layerLocked(layer),
+  }
 }
 
 function layerValue(page, layer, field) {
   if (field === "visible") return layerVisible(layer)
   if (field === "opacity") return layerOpacity(layer)
   if (field === "position") return pageLayers(page).indexOf(layer)
+  if (field === "locked") return layerLocked(layer)
   return layer[field]
 }
 
@@ -414,20 +422,29 @@ function reviewConflict(pages, change, glossaryField, addedLayerIds = new Set())
   if (!page) return true
   if (change.kind === "layer") {
     const layer = pageLayers(page).find((item) => item.id === change.layerId)
-    return !layer || !sameValue(layerValue(page, layer, change.field), change.before)
+    if (!layer) return true
+    // A layer the user locked after the proposal is not the one that was reviewed for a restyle;
+    // only the unlock itself may still land on it.
+    if (change.field !== "locked" && layerLocked(layer)) return true
+    return !sameValue(layerValue(page, layer, change.field), change.before)
   }
   if (change.kind === "layerAdded") return pageLayers(page).some((item) => item.id === change.layerId)
   if (change.kind === "layerRemoved") {
     // A layer the user renamed, restyled or painted into since the proposal is not the one reviewed.
     const layer = pageLayers(page).find((item) => item.id === change.layerId)
     if (!layer) return true
+    // A locked layer is never deleted, whichever path asks for it.
+    if (layerLocked(layer)) return true
     const { index, strokeCount, ...reviewed } = change.before ?? {}
     return !unchanged(snapshotLayer(layer), reviewed) || layerStrokes(page, layer).length !== strokeCount
   }
   if (change.kind === "stroke") {
-    // The stroke paints into a retouch layer that has to exist now or arrive in the same batch.
+    // The stroke paints into a retouch layer that has to exist now or arrive in the same batch,
+    // and that layer must not have been locked since the proposal.
     const target = change.after?.layerId
+    const layer = pageLayers(page).find((item) => item.id === target)
     return !validateRetouchStroke(change.after)
+      || layerLocked(layer)
       || !(pageLayers(page).some((item) => item.id === target && item.kind === "retouch") || addedLayerIds.has(target))
   }
   const box = page.boxes?.find((item) => item.id === change.boxId)
@@ -443,6 +460,9 @@ function applyLayer(page, change) {
   const layers = ensurePageLayers(page)
   const layer = layers.find((item) => item.id === change.layerId)
   if (!layer) return false
+  // The lock itself can always be written; every other field needs the layer to be unlocked.
+  if (change.field !== "locked" && layerLocked(layer)) return false
+  if (change.field === "locked") return setLayerLocked(layer, Boolean(change.after))
   if (change.field === "visible") layer.visible = Boolean(change.after)
   else if (change.field === "opacity") layer.opacity = Math.min(1, Math.max(0, Number(change.after) || 0))
   else if (change.field === "name") layer.name = cleanLayerName(String(change.after ?? "")) || layer.name

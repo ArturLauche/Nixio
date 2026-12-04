@@ -1009,5 +1009,17 @@ export const messages = {
   "ui.tool.wandTitle": "Magic wand: click to protect a same-colour region (Alt+click to add it to the cleanup area, Shift+click to invert the selection)",
   "ui.wand.contiguous": "Contiguous only",
   "ui.wand.tolerance": "Tolerance",
+  "status.retouch.layerLocked": "Cannot paint: the selected brush layer is locked. Unlock it or pick another brush layer.",
+  "status.retouch.allLocked": "Every stroke on this page sits in a locked layer. Unlock that layer to edit its strokes.",
+  "layers.action.lock": "Lock layer {name}",
+  "layers.action.unlock": "Unlock layer {name}",
+  "layers.action.copyUnsupported": "Only brush layers can be duplicated; {name} paints the whole page",
+  "layers.status.copyUnsupported": "Layer \"{name}\" cannot be duplicated: the background and text layers paint the whole page, so a copy would paint that content twice.",
+  "layers.history.lock": "Lock layer \"{name}\"",
+  "layers.history.unlock": "Unlock layer \"{name}\"",
+  "layers.status.locked": "Layer \"{name}\" is locked: nothing can be painted into it, and it cannot be renamed, restyled, moved or deleted.",
+  "layers.status.unlocked": "Layer \"{name}\" is unlocked.",
+  "layers.status.selectedLocked": "Layer \"{name}\" is locked. Unlock it to paint strokes into it.",
+  "layers.status.strokeLocked": "This stroke sits in the locked layer \"{name}\".",
 }
 

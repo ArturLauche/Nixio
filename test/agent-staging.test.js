@@ -4,7 +4,7 @@ import { applyAcceptedChanges, createReviewSession, describeChange, reviewNeedsC
 import { makeBox } from "../src/canvas.js"
 import { readProject, writeProject } from "../src/project.js"
 import { createAgentTools, regionPath } from "../src/agent-tools.js"
-import { defaultLayers, serializeLayers, validateLayers } from "../src/layers.js"
+import { defaultLayers, ensurePageLayers, layerLocked, removeLayer, serializeLayers, setLayerLocked, validateLayers } from "../src/layers.js"
 import { validateToolArgs } from "../src/tool-registry.js"
 
 const changedProject = "AGENT_REVIEW_PROJECT_CHANGED"
@@ -235,8 +235,8 @@ test("editor inspection reports bounded layer, box-region, cleanup-mask and reto
   const data = (await tools.execute("inspect_editor_state", {})).data
   assert.deepEqual(data.dimensions, { width: 800, height: 1200 })
   assert.equal(data.originalAvailable, true)
-  assert.equal(data.layerLockingSupported, false)
-  assert.equal(data.layers[1].locked, null)
+  assert.equal(data.layerLockingSupported, true)
+  assert.equal(data.layers[1].locked, false)
   assert.equal(data.layers[1].visible, false)
   assert.equal(data.layers[1].opacity, .4)
   assert.equal(data.layers[1].retouchCount, 2)
@@ -455,6 +455,59 @@ test("replace_chapter_text reports the queued lines it cannot edit instead of dr
   assert.equal(onlyQueued.data.replacedItems, 0)
   assert.equal(onlyQueued.data.unplacedMatches, 1)
   assert.equal(calls.checkpoint, 0)
+})
+
+test("a locked layer refuses the agent's edits until a reviewed change unlocks it", async () => {
+  const { tools, state, session, calls } = setup()
+  // The user locked the brush layer in the panel before asking the agent for help.
+  const layers = ensurePageLayers(state.pages[0])
+  setLayerLocked(layers[1], true)
+  assert.equal((await tools.execute("inspect_editor_state", {})).data.layers[1].locked, true)
+  assert.match((await tools.execute("update_layer", { layerId: "layer-retouch", opacity: .5 })).error, /đã khóa/)
+  assert.match((await tools.execute("remove_layer", { layerId: "layer-retouch" })).error, /đã khóa/)
+  assert.match((await tools.execute("add_retouch_stroke", { mode: "paint", color: "#ffffff", points: [{ x: .5, y: .5 }] })).error, /đã khóa/)
+  assert.equal(calls.checkpoint, 0, "a refused edit spends no history entry")
+
+  // Unlocking is itself a reviewed change: one row, applied like any other.
+  assert.equal((await tools.execute("update_layer", { layerId: "layer-retouch", locked: false })).ok, true)
+  assert.equal(session.changes.length, 1)
+  assert.equal(session.changes[0].field, "locked")
+  assert.equal(session.changes[0].before, true)
+  assert.equal(session.changes[0].after, false)
+  assert.equal(layerLocked(layers[1]), true, "the live layer is still locked before the review")
+  applyAcceptedChanges({ pages: state.pages, session, projectId: "project-a" })
+  assert.equal(layerLocked(layers[1]), false)
+
+  // Once unlocked the same edits go through.
+  const { tools: open, session: next } = setup()
+  assert.equal((await open.execute("update_layer", { layerId: "layer-retouch", opacity: .5 })).ok, true)
+  assert.equal((await open.execute("update_layer", { layerId: "layer-retouch", locked: true })).ok, true)
+  applyAcceptedChanges({ pages: state.pages, session: next, projectId: "project-a" })
+  assert.equal(layerLocked(layers[1]), true, "the agent can lock a layer through the review")
+  assert.equal(layers[1].opacity, .5)
+})
+
+test("a change staged on a layer conflicts when the user locks that layer afterwards", async () => {
+  const { tools, state, session } = setup()
+  await tools.execute("update_layer", { layerId: "layer-retouch", name: "Cọ AI" })
+  setLayerLocked(ensurePageLayers(state.pages[0])[1], true)
+  const outcome = applyAcceptedChanges({ pages: state.pages, session, projectId: "project-a" })
+  assert.equal(outcome.applied.length, 0)
+  assert.equal(outcome.conflicted.length, 1)
+  assert.equal(ensurePageLayers(state.pages[0])[1].name, "Cọ vẽ tay", "the rename is not written onto a layer the user just locked")
+})
+
+test("add_layer only adds a background or text layer when the page has none", async () => {
+  const { tools, state } = setup()
+  assert.match((await tools.execute("add_layer", { kind: "text" })).error, /đã có lớp text/)
+  assert.match((await tools.execute("add_layer", { kind: "cleanup" })).error, /đã có lớp cleanup/)
+  assert.equal(ensurePageLayers(state.pages[0]).length, 3, "nothing was added")
+  // Removing the text layer in the panel (the stack keeps a brush layer) makes adding one back
+  // valid on the next turn; a review never re-reads the live stack in the middle of a turn.
+  removeLayer(state.pages[0], "layer-text")
+  tools.endReview()
+  tools.beginReview(createReviewSession())
+  assert.equal((await tools.execute("add_layer", { kind: "text" })).ok, true)
 })
 
 test("a staged deletion still applies when the box carries fields the review does not track", async () => {

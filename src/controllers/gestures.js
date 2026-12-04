@@ -1,7 +1,7 @@
 import { clamp } from "../canvas.js"
 import { cleanupRectangle } from "../cleanup.js"
 import { detectImageBubbles } from "../bubble-processing.js"
-import { addStroke, canPaint } from "../layers.js"
+import { addStroke, canPaint, paintTarget } from "../layers.js"
 import { prepareNativeClone, prepareNativeInpaint, samplePixelColor } from "../retouch.js"
 import { pageShiftLimits, resizeBox, rotateBox, snapBox } from "../tools.js"
 import { resizeGroup } from "../selection.js"
@@ -299,8 +299,11 @@ export function setupGestures({
         status("Giữ Alt + bấm vào vùng nền mẫu trước khi dùng cọ sao chép.", true)
         return
       }
+      const painting = paintTarget(page, state.layerId)
       if (!canPaint(page, state.layerId)) {
-        status(t("status.retouch.noLayer"), true)
+        // A locked layer and a full stack look the same to the gesture; the reason tells the user
+        // which fix applies (open the lock, or free a layer).
+        status(t(painting.reason === "locked" ? "status.retouch.layerLocked" : "status.retouch.noLayer"), true)
         return
       }
       stage.setPointerCapture(event.pointerId)

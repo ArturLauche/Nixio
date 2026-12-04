@@ -3478,7 +3478,7 @@ button.status-item:hover {
   border-radius: var(--radius-sm);
   background: var(--surface-2);
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) 22px 22px 22px 22px;
+  grid-template-columns: auto minmax(0, 1fr) 22px 22px 22px 22px 22px;
   grid-template-rows: auto auto;
   align-items: center;
   gap: 5px 3px;
@@ -3493,6 +3493,19 @@ button.status-item:hover {
 .layer-row[aria-current="true"] {
   background: var(--surface-selected);
   border-color: var(--ink);
+}
+
+/* A locked row keeps its content readable, but every control except the lock is inert: the dashed
+   edge says why the buttons look disabled without hiding the layer name or opacity. */
+.layer-row[data-locked="true"] {
+  border-style: dashed;
+  background: var(--surface);
+}
+
+.layer-row > button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--surface-selected);
+  border-color: var(--border-strong);
 }
 
 .layer-visible {
@@ -3576,6 +3589,12 @@ button.status-item:hover {
 
 .stroke-row[data-hidden="true"] {
   opacity: 0.55;
+}
+
+/* A stroke that lives in a locked layer cannot be hidden, deleted or moved, so its row is inert
+   for the same reason the layer row is, and it is marked the same way. */
+.stroke-row[data-locked="true"] {
+  border-style: dashed;
 }
 
 .stroke-pick {

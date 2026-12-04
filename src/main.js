@@ -1446,21 +1446,16 @@ byId("cleanup-mode")?.addEventListener("change", () => {
 byId("undo-retouch").onclick = () => {
   const page = selectedPage()
   if (!page?.retouchStrokes?.length || projectBusy()) return
-  commitLiveFormCheckpoint()
-  checkpoint(undefined, { label: "Hoàn tác nét cọ gần nhất", kind: "retouch" })
-  page.retouchStrokes.pop()
-  render()
-  status(msg("status.retouch.undo"))
+  // A locked layer keeps its strokes, so "the last stroke" is the last one that may be removed.
+  if (layers.undoLastStroke(page)) status(msg("status.retouch.undo"))
+  else status(t("status.retouch.allLocked"), true)
 }
 
 byId("clear-retouch").onclick = () => {
   const page = selectedPage()
   if (!page?.retouchStrokes?.length || projectBusy()) return
-  commitLiveFormCheckpoint()
-  checkpoint(undefined, { label: `Xóa toàn bộ nét vẽ tay trang ${page.name}`, kind: "retouch" })
-  page.retouchStrokes = []
-  render()
-  status(msg("status.retouch.cleared"))
+  if (layers.clearStrokes(page)) status(msg("status.retouch.cleared"))
+  else status(t("status.retouch.allLocked"), true)
 }
 
 // The scan the page arrived with is kept before a cleaned copy replaces it, so the original is one
