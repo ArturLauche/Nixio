@@ -2486,6 +2486,10 @@ function applyTranslation(page, lines, onPlaced) {
   const regions = page.boxes.length ? page.boxes.map((box) => ({ box: toCoordinates(box.originalBox ?? box), existing: box }))
     : lines.filter((line) => line.box).map((line) => ({ box: line.box }))
   const { placed, unplaced } = matchDialogue(lines, regions)
+  // Lines other features left unplaced (OCR overlaps, an earlier alignment) survive this pass:
+  // only the lines this pass itself looked at are replaced by its own result.
+  const seen = new Set(lines.map((line) => line.text))
+  const kept = (page.unplaced ?? []).filter((line) => !seen.has(line.text))
   for (const { line, region } of placed) {
     const box = region.existing ?? makeBox(page, toRectangle(region.box), line.text, state.defaultFont)
     box.text = line.text
@@ -2497,7 +2501,7 @@ function applyTranslation(page, lines, onPlaced) {
     }
     onPlaced?.(box, line)
   }
-  page.unplaced = unplaced
+  page.unplaced = [...kept, ...unplaced]
   return placed.length
 }
 
@@ -3184,6 +3188,7 @@ const exportUi = setupExports({
   isNativeReady: () => projects.ready,
   commitLiveForm: commitLiveFormCheckpoint,
   changed: () => projects.changed(),
+  revision: () => projects.revision,
 })
 syncExportProfileSummary = exportUi.syncProfileSummary
 const agentPreview = setupAgentPreview({ byId, t, drawPage, projectBusy, currentProjectId: () => state.projectId })
@@ -3263,6 +3268,7 @@ workbench = setupWorkbench({
   setHistoryOpen: (open) => toggleHistoryPanel(open, { focus: false }),
   collectProblems: exportUi.collectProblems,
   revealProblem: exportUi.revealProblem,
+  openIssues: exportUi.openIssues,
   openAgent: () => chat?.open(),
   importFiles: (files) => importPages(files),
   openSettings: () => settingsView.open(),

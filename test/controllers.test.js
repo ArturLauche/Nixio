@@ -424,6 +424,140 @@ test("the QA board stores a note with its state, filters rows, and applies the p
   assert.equal(byId("preflight-dialog").open, false)
 })
 
+test("applying a glossary quick fix repairs the term without discarding the sentence", async () => {
+  const { byId } = createById()
+  const box = {
+    id: "b1", text: "五条先生, mọi người ở đâu vậy?", x: .1, y: .1, w: .5, h: .25,
+    size: 24, font: "Arial", color: "#171717", align: "center", rotation: 0, fill: true,
+  }
+  const conflict = { ...box, id: "b2", text: "Thầy và Gojo-kun cùng cười" }
+  const page = { id: "p1", name: "01.png", image: { naturalWidth: 800, naturalHeight: 1200 }, boxes: [box, conflict], unplaced: [] }
+  const state = { pages: [page], queue: [], exporting: false, openingProject: false }
+  const { setupExports } = await controllers("export")
+  setupExports({
+    ...baseArguments(byId, state),
+    readTranslationSettings: () => ({
+      glossary: "五条悟 = Gojo Satoru\n@alias 五条先生\n先生 = Thầy\n@pos honorific\n@conflict 悟君\n悟君 = Gojo-kun",
+      source: "Japanese", target: "Vietnamese",
+    }),
+    qaReview: createQaReviewStore(),
+  })
+  byId("check-export").onclick()
+  const rows = byId("preflight-issues").children
+  // The alias row offers the fix; the register conflict has none, because which address form is
+  // wrong depends on who is speaking.
+  const rowText = (row) => row.children[0].textContent
+  const aliasRow = rows.find((row) => /Thuật ngữ "五条先生"/.test(rowText(row)))
+  const conflictRow = rows.find((row) => /Xung đột xưng hô/.test(rowText(row)))
+  assert.ok(aliasRow && conflictRow)
+  const fixOf = (row) => row.children[1].children.find((node) => node.tagName === "BUTTON")
+  assert.equal(fixOf(aliasRow)?.textContent, "Áp dụng & tiếp")
+  assert.equal(fixOf(conflictRow), undefined)
+
+  // The bare target used to overwrite the balloon with "Gojo Satoru".
+  fixOf(aliasRow).onclick()
+  assert.equal(page.boxes[0].text, "Gojo Satoru, mọi người ở đâu vậy?")
+  assert.equal(page.boxes[1].text, "Thầy và Gojo-kun cùng cười")
+})
+
+test("a whole-page pass keeps the unplaced lines that other features left on the page", async () => {
+  const { matchDialogue, toCoordinates, toRectangle } = await import("../src/placement.js")
+  const { makeBox } = await import("../src/canvas.js")
+  const start = main.indexOf("function applyTranslation(")
+  assert.ok(start > 0)
+  const apply = new Function(
+    "state", "matchDialogue", "makeBox", "toCoordinates", "toRectangle",
+    main.slice(start, main.indexOf("\n}\n", start) + 3) + "\nreturn applyTranslation",
+  )({ defaultFont: "Arial" }, matchDialogue, makeBox, toCoordinates, toRectangle)
+  const page = {
+    image: { naturalWidth: 1000, naturalHeight: 1400 },
+    // Left by local OCR for a balloon that already had a box.
+    unplaced: [{ id: "L1", text: "Dòng OCR chưa đặt", source: "未配置のOCR" }],
+    boxes: [],
+  }
+  const line = (id, text, box) => ({ id, text, source: "-src-" + id, box })
+
+  // One line lands in a new box, one has no box of its own: the OCR line stays in the queue.
+  assert.equal(apply(page, [line("1", "Xin chào", [100, 100, 400, 200]), line("2", "Không có vị trí")], null), 1)
+  assert.equal(page.boxes.length, 1)
+  assert.deepEqual(page.unplaced.map(({ text }) => text), ["Dòng OCR chưa đặt", "Không có vị trí"])
+
+  // A pass that reads nothing leaves those lines alone.
+  apply(page, [], null)
+  assert.deepEqual(page.unplaced.map(({ text }) => text), ["Dòng OCR chưa đặt", "Không có vị trí"])
+
+  // The same dialogue coming from the model replaces the OCR copy instead of doubling it, and
+  // disappears from the queue once it is placed in a box.
+  const fresh = { image: { naturalWidth: 1000, naturalHeight: 1400 }, unplaced: [{ id: "L1", text: "Dòng OCR chưa đặt" }], boxes: [] }
+  assert.equal(apply(fresh, [line("3", "Dòng OCR chưa đặt", [500, 100, 800, 200])], null), 1)
+  assert.equal(fresh.boxes.length, 1)
+  assert.deepEqual(fresh.unplaced, [])
+
+  // A line the model could not place is queued once, next to the OCR line it did not read.
+  const pending = { image: { naturalWidth: 1000, naturalHeight: 1400 }, unplaced: [{ id: "L1", text: "Dòng khác" }], boxes: [] }
+  apply(pending, [line("4", "Không có vị trí")], null)
+  apply(pending, [line("5", "Không có vị trí")], null)
+  assert.deepEqual(pending.unplaced.map(({ text }) => text), ["Dòng khác", "Không có vị trí"])
+})
+
+test("the preflight board runs the style guide too and tells a page's open findings apart", async () => {
+  const { byId } = createById()
+  const box = (id, text) => ({
+    id, text, x: .1, y: .1, w: .5, h: .25,
+    size: 24, font: "Arial", color: "#171717", align: "center", rotation: 0, fill: true,
+  })
+  const quoted = { id: "p1", name: "01.png", image: { naturalWidth: 800, naturalHeight: 1200 }, boxes: [box("b1", "Câu bình thường, ổn.")], unplaced: [] }
+  const shouting = { id: "p2", name: "02.png", image: { naturalWidth: 800, naturalHeight: 1200 }, boxes: [box("b2", "ĐỪNG ĐI VỘI QUÁ!")], unplaced: [] }
+  const state = { pages: [quoted, shouting], queue: [], exporting: false, openingProject: false }
+  let revision = 1
+  const store = createQaReviewStore()
+  const { setupExports } = await controllers("export")
+  const api = setupExports({
+    ...baseArguments(byId, state),
+    readTranslationSettings: () => ({
+      glossary: "", source: "Japanese", target: "Vietnamese",
+      styleGuide: { quotes: "curly", casing: "sentence", sfx: "translate" },
+    }),
+    qaReview: store,
+    revision: () => revision,
+  })
+
+  // The guide's casing rule is on the board with the linter's own checks, as a row that can be
+  // triaged and that leads back to its box.
+  byId("check-export").onclick()
+  const rows = byId("preflight-issues").children
+  assert.equal(rows.length, 1)
+  assert.match(rows[0].children[0].textContent, /^02\.png · Cảnh báo — /)
+  assert.match(rows[0].children[0].textContent, /viết hoa toàn bộ/)
+  assert.equal(api.collectProblems().findings.length, 1, "the Problems panel runs the same checks")
+  assert.equal(byId("qa-filter-type").children.length, 2, "the type filter offers the checks that have a row")
+
+  // Page status: the shouting page has an open finding, the quiet page has none.
+  assert.equal(api.openIssues(shouting), 1)
+  assert.equal(api.openIssues(quoted), 0)
+
+  // Settling the row clears the page; the counts only recompute once the inputs changed.
+  const select = rows[0].children[1].children.find((node) => node.tagName === "SELECT")
+  select.value = "accepted"
+  select.onchange()
+  assert.equal(api.openIssues(shouting), 0)
+  revision++
+  assert.equal(api.openIssues(shouting), 0)
+
+  // An edit that brings the text in line removes the finding itself.
+  shouting.boxes[0].text = "Đừng đi vội quá!"
+  revision++
+  assert.equal(api.openIssues(shouting), 0)
+  // The accepted decision still covers that exact line; a different violation at the same
+  // position is a new finding.
+  shouting.boxes[0].text = "ĐỪNG ĐI VỘI QUÁ!"
+  revision++
+  assert.equal(api.openIssues(shouting), 0)
+  shouting.boxes[0].text = "ĐỪNG LÀM VẬY!"
+  revision++
+  assert.equal(api.openIssues(shouting), 1, "a changed text is linted again")
+})
+
 test("a triage decision marks the project dirty and keeps the caret in the row it changed (#review)", async () => {
   const { byId } = createById()
   const page = {

@@ -492,7 +492,11 @@ export function setupChat({
     const page = index >= 0 ? pages[index] : null
     const boxes = page?.boxes ?? []
     const lines = page?.translationContext?.lines ?? []
-    const sourceOf = (box) => lines.find((line) => line?.text && line.text === box.text)?.source ?? ""
+    // A translated box carries its source line in the stamp the run left behind; the page
+    // context is the fallback for a box the model answered without one.
+    const sourceOf = (box) => (box.translationStamp && box.text === box.translationStamp.output
+      ? box.translationStamp.source
+      : lines.find((line) => line?.text && line.text === box.text)?.source ?? "")
     let settings = {}
     try {
       settings = readTranslationSettings() ?? {}
