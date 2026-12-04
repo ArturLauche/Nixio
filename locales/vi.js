@@ -819,6 +819,7 @@ export const messages = {
   "status.align.done": "Đã căn hàng các khung đã chọn.",
   "status.box.added": "Đã thêm khung chữ.",
   "status.box.duplicated": "Đã nhân bản khung.",
+  "status.box.duplicatedMany": "Đã nhân bản {count} khung.",
   "status.box.placing": "Bấm hoặc kéo trên ảnh để đặt khung, hoặc nhấn Enter.",
   "status.box.placingCancelled": "Đã thoát chế độ đặt khung.",
   "status.box.removed": "Đã xóa khung.",

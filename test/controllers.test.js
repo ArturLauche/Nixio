@@ -959,6 +959,173 @@ test("leaving fit hands the toggle label to its owner instead of rewriting the b
   assert.doesNotMatch(gestures, /fit-page"\)\.textContent/)
 })
 
+// The stage handler reads the chapter direction from this field on every key press.
+const directions = new Map()
+function byIdDirection(stage, value) {
+  directions.get(stage).value = value
+}
+
+// A text-tool drag of one selected box, driven through the stage's pointer listeners.
+async function moveSetup({ direction = "rtl" } = {}) {
+  const { byId } = createById()
+  const box = { id: "b1", x: .2, y: .2, w: .2, h: .1, rotation: 0, text: "Hello" }
+  const other = { id: "b2", x: .7, y: .6, w: .2, h: .1, text: "Other" }
+  const page = { image: { naturalWidth: 1000, naturalHeight: 1000 }, boxes: [box, other], layers: defaultLayers(), retouchStrokes: [] }
+  byId("cleanup-tool").value = "text"
+  byId("direction").value = direction
+  const state = { pages: [{ boxes: [{ ...box }] }], queue: [], boxId: "b1", selectedBoxIds: new Set(["b1"]), placing: false }
+  const stage = fakeElement()
+  stage.setPointerCapture = () => {}
+  directions.set(stage, byId("direction"))
+  const pageCanvas = fakeElement()
+  pageCanvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 1000 })
+  const overlays = fakeElement()
+  const checkpoints = []
+  const pageChanges = []
+  const windowListeners = new Map()
+  const previousWindow = globalThis.window
+  globalThis.window = { ...previousWindow, addEventListener(type, handler) { windowListeners.set(type, handler) } }
+  const { setupGestures } = await controllers("gestures")
+  const api = setupGestures({
+    ...baseArguments(byId, state),
+    state,
+    selectedPage: () => page,
+    // Like the editor: the primary box is whatever the state names right now.
+    selectedBox: () => page.boxes.find((item) => item.id === state.boxId) ?? null,
+    selectBox() {},
+    toggleSelectBox() {},
+    stage,
+    overlays,
+    pageCanvas,
+    viewport: fakeElement(),
+    editorSnapshot: () => ({ pages: [{ boxes: [{ ...box }] }], queue: [], pageId: "p1", boxId: state.boxId, selectedBoxIds: [...state.selectedBoxIds], fit: true }),
+    restoreSelection(selection) { state.selectedBoxIds = new Set(selection) },
+    checkpoint: (snapshot, meta) => checkpoints.push(meta),
+    addBox() {},
+    freezeCleanup() {},
+    rectStyle() {},
+    paintPreview() {},
+    renderCleanupOverlay() {},
+    renderCanvas() {},
+    renderInspector() {},
+    changePage: (delta) => pageChanges.push(delta),
+  })
+  const pointer = (type, pointerId, clientX = 250, clientY = 250, extra = {}) => stage.dispatch(type, {
+    pointerId, button: 0, clientX, clientY, preventDefault() {},
+    target: { closest: (selector) => (selector === "[data-box]" ? { dataset: { box: "b1" } } : null) },
+    ...extra,
+  })
+  return { api, byId, box, state, stage, overlays, checkpoints, pageChanges, windowListeners, pointer }
+}
+
+test("horizontal arrows walk pages from the canvas only while nothing is selected", async () => {
+  const { stage, state, pageChanges, pointer } = await moveSetup({ direction: "rtl" })
+  const press = (key) => {
+    const event = { key, target: stage, defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }
+    stage.dispatch("keydown", event)
+    return event
+  }
+  // A box is selected: the canvas leaves the arrow to the document shortcut that nudges the box.
+  let event = press("ArrowLeft")
+  assert.deepEqual(pageChanges, [], "a selected box keeps the arrow for nudging")
+  assert.equal(event.defaultPrevented, false, "the nudge shortcut still receives the key")
+  event = press("ArrowRight")
+  assert.deepEqual(pageChanges, [])
+  assert.equal(event.defaultPrevented, false)
+
+  // A click on empty canvas drops the selection; the same key now walks the pages. Right-to-left
+  // reading walks forward with the left arrow, left-to-right with the right one.
+  pointer("pointerdown", 1, 50, 50, { target: { closest: () => null } })
+  pointer("pointerup", 1, 50, 50, { target: { closest: () => null } })
+  assert.equal(state.boxId, null)
+  event = press("ArrowLeft")
+  assert.deepEqual(pageChanges, [1], "the left arrow is the next page in a right-to-left chapter")
+  assert.equal(event.defaultPrevented, true, "the page walk claims the key")
+
+  byIdDirection(stage, "ltr")
+  event = press("ArrowRight")
+  assert.deepEqual(pageChanges, [1, 1], "the right arrow is the next page in a left-to-right chapter")
+  event = press("ArrowLeft")
+  assert.deepEqual(pageChanges, [1, 1, -1])
+
+  // The vertical arrows never walk pages, selected or not.
+  event = press("ArrowUp")
+  assert.deepEqual(pageChanges, [1, 1, -1])
+  assert.equal(event.defaultPrevented, false)
+})
+
+test("a lost pointer capture rolls the drag back instead of leaving it open", async () => {
+  const { api, box, state, stage, checkpoints, pointer } = await moveSetup()
+  pointer("pointerdown", 1)
+  pointer("pointermove", 1, 420, 330)
+  assert.ok(Math.abs(box.x - .37) < 1e-9, "the box follows the pointer")
+  assert.equal(api.hasGesture(), true)
+
+  // The pointerup never arrives (window switch, dialog, removed element): capture is lost instead.
+  stage.dispatch("lostpointercapture", { pointerId: 1 })
+  assert.equal(api.hasGesture(), false, "the gesture no longer blocks undo, redo and autosave")
+  const restored = state.pages[0].boxes[0]
+  assert.deepEqual({ x: restored.x, y: restored.y, w: restored.w, h: restored.h }, { x: .2, y: .2, w: .2, h: .1 }, "the pre-drag state is back")
+  assert.deepEqual(checkpoints, [], "a rolled-back drag records no history entry")
+  pointer("pointerup", 1)
+  assert.deepEqual(checkpoints, [], "the late pointerup has nothing left to finish")
+})
+
+test("the window losing focus mid-drag rolls the drag back too", async () => {
+  const { api, box, checkpoints, windowListeners, pointer } = await moveSetup()
+  pointer("pointerdown", 1)
+  pointer("pointermove", 1, 420, 330)
+  assert.ok(box.x > .3)
+  assert.ok(windowListeners.get("blur"), "the gesture controller listens for the window blur")
+  windowListeners.get("blur")()
+  assert.equal(api.hasGesture(), false)
+  assert.deepEqual(checkpoints, [])
+})
+
+test("a second pointer cannot start over the gesture that is already running", async () => {
+  const { api, box, checkpoints, pointer } = await moveSetup()
+  pointer("pointerdown", 1)
+  pointer("pointermove", 1, 320, 270)
+  const midDrag = { ...box }
+  // A second finger lands and leaves while the first one is still down.
+  pointer("pointerdown", 2, 600, 600)
+  pointer("pointerup", 2, 600, 600)
+  assert.equal(api.hasGesture(), true, "the first gesture still owns the canvas")
+  assert.deepEqual(checkpoints, [], "the second pointer finished nothing")
+  assert.deepEqual({ x: box.x, y: box.y }, { x: midDrag.x, y: midDrag.y })
+  pointer("pointerup", 1)
+  assert.equal(api.hasGesture(), false)
+  assert.equal(checkpoints.length, 1, "the first gesture records its own move")
+})
+
+test("snap guides carry the axis attribute the stylesheet sizes them by", async () => {
+  const { box, overlays, pointer } = await moveSetup()
+  // Dragging toward the page centre snaps the group and asks for guide lines.
+  pointer("pointerdown", 1)
+  // The box centre lands on the page centre, which is a snap target on both axes.
+  pointer("pointermove", 1, 450, 500)
+  const guides = overlays.children.filter((node) => node.className === "snap-guide")
+  assert.ok(guides.length > 0, "a snap draws its guides")
+  for (const guide of guides) {
+    assert.ok(["x", "y"].includes(guide.dataset.axis), "each guide names its axis for the CSS rule")
+    if (guide.dataset.axis === "x") assert.match(guide.style.left, /%$/)
+    else assert.match(guide.style.top, /%$/)
+  }
+  pointer("pointerup", 1)
+  void box
+})
+
+test("the rubber band of a new box uses the class the stylesheet styles", async () => {
+  const { byId, overlays, state, pointer } = await moveSetup()
+  state.placing = true
+  byId("cleanup-tool").value = "text"
+  pointer("pointerdown", 1, 200, 200, { target: { closest: () => null } })
+  pointer("pointermove", 1, 400, 300, { target: { closest: () => null } })
+  const draft = overlays.children.find((node) => /draft/.test(node.className))
+  assert.equal(draft?.className, "draft-rect")
+  pointer("pointerup", 1, 400, 300, { target: { closest: () => null } })
+})
+
 test("the token accounting panel shows the running cost, takes a price, warns and resets", async () => {
   const { byId } = createById()
   const { setupUsage } = await controllers("usage")

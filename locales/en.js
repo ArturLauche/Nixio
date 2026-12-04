@@ -819,6 +819,7 @@ export const messages = {
   "status.align.done": "Aligned the selected boxes.",
   "status.box.added": "Text box added.",
   "status.box.duplicated": "Box duplicated.",
+  "status.box.duplicatedMany": "Duplicated {count} boxes.",
   "status.box.placing": "Click or drag on the image to place the box, or press Enter.",
   "status.box.placingCancelled": "Left placement mode.",
   "status.box.removed": "Box deleted.",

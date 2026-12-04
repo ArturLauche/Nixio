@@ -241,6 +241,9 @@ function editorSnapshot() {
   return copyEditor({
     pages: state.pages, queue: state.queue, presets: state.presets,
     pageId: state.pageId, boxId: state.boxId,
+    // The group travels with the playhead, so undoing an action made inside a multi-selection
+    // restores that selection instead of collapsing it to its primary box.
+    selectedBoxIds: [...state.selectedBoxIds],
     styleGuide: state.styleGuide, fit: state.fit,
     defaultFont: state.defaultFont, templateId: state.templateId,
     // A triage decision is project data an action can change, so undoing "Áp gợi ý QA" has to put
@@ -297,11 +300,18 @@ function checkpoint(snapshot, meta) {
   return token
 }
 
-function syncSelectionAfterRestore() {
+function syncSelectionAfterRestore(selection = []) {
   const page = selectedPage()
   state.selectedBoxIds.clear()
   if (page && state.boxId && page.boxes.some((box) => box.id === state.boxId)) {
     state.selectedBoxIds.add(state.boxId)
+    // Only members that still exist on the page come back: an undone delete restores its boxes,
+    // while a selection recorded on another page leaves nothing to restore here.
+    if (selection.includes(state.boxId)) {
+      for (const box of page.boxes) {
+        if (selection.includes(box.id)) state.selectedBoxIds.add(box.id)
+      }
+    }
   } else {
     state.boxId = null
   }
@@ -319,12 +329,12 @@ function restoreHistory(direction) {
 // Undo, redo and a timeline jump all apply a snapshot through one path so selection, project
 // settings and asset release stay identical no matter how the playhead moved.
 function applyHistorySnapshot(snapshot) {
-  const { settings, qaReview: review, ...editor } = snapshot
+  const { settings, qaReview: review, selectedBoxIds, ...editor } = snapshot
   projects.changed()
   if (review) qaReview.replace(review)
   Object.assign(state, editor, { placing: false })
   updateFitLabel()
-  syncSelectionAfterRestore()
+  syncSelectionAfterRestore(selectedBoxIds)
   projectSettings.forEach((field) => { field.value = settings[field.id] })
   render()
   releaseUnusedImages()
@@ -695,8 +705,9 @@ function selectPage(page, { preserveSelection = false } = {}) {
   commitLiveFormCheckpoint()
   const aborted = gestures.abortGesture()
   if (aborted) {
-    const { settings, ...editor } = aborted
+    const { settings, selectedBoxIds, ...editor } = aborted
     Object.assign(state, editor)
+    syncSelectionAfterRestore(selectedBoxIds)
     updateFitLabel()
     page = state.pages.find((item) => item.id === page?.id)
   }
@@ -775,6 +786,7 @@ function movePage(index, delta) {
   if (projectBusy()) return
   const target = index + delta
   if (target < 0 || target >= state.pages.length) return
+  commitLiveFormCheckpoint()
   checkpoint(undefined, { label: `Đổi thứ tự trang ${state.pages[index].name}`, kind: "page" })
   const [page] = state.pages.splice(index, 1)
   state.pages.splice(target, 0, page)
@@ -786,11 +798,19 @@ function movePage(index, delta) {
 
 function removePage(index) {
   if (projectBusy()) return
+  commitLiveFormCheckpoint()
   checkpoint(undefined, { label: `Bỏ trang ${state.pages[index]?.name ?? ""}`, kind: "page" })
   const [page] = state.pages.splice(index, 1)
   if (!page) return
   if (page.id === state.pageId) selectPage(state.pages[Math.min(index, state.pages.length - 1)])
   else renderPages()
+  // The removed row took its buttons with it: the caret stays in the page list, on the page that
+  // took the removed one's place.
+  if (document.activeElement === document.body) {
+    const names = byId("pages").querySelectorAll(".page-name")
+    const target = names[Math.min(index, names.length - 1)] ?? byId("open-comic-page")
+    target?.focus?.()
+  }
   status(msg("status.page.removed", { name: page.name }))
 }
 
@@ -1352,6 +1372,7 @@ byId("apply-preset").onclick = () => {
 
 byId("delete-preset").onclick = () => {
   if (projectBusy() || !state.presets.length) return
+  commitLiveFormCheckpoint()
   checkpoint(undefined, { label: `Xóa mẫu dàn chữ "${state.presets[Number(byId("style-preset").value)]?.name ?? ""}"`, kind: "preset" })
   state.presets.splice(Number(byId("style-preset").value), 1)
   saveGlobalPresets(state.presets)
@@ -2147,6 +2168,7 @@ byId("script-file").onchange = async (event) => {
   syncProjectActions()
   try {
     const script = await readDialogueFile(file)
+    commitLiveFormCheckpoint()
     checkpoint(undefined, { label: `Nhập kịch bản ${file.name}`, kind: "script" })
     byId("script-text").value = script
     status(msg("status.script.read", { name: file.name }))
@@ -2343,11 +2365,19 @@ function deleteSelectedBoxes() {
   commitLiveFormCheckpoint()
   checkpoint(undefined, { label: ids.size > 1 ? `Xóa ${ids.size} khung thoại` : "Xóa khung thoại", kind: "box" })
   const removed = page.boxes.filter((box) => ids.has(box.id)).length
+  const firstIndex = page.boxes.findIndex((box) => ids.has(box.id))
   page.boxes = page.boxes.filter((box) => !ids.has(box.id))
   state.boxId = null
   state.selectedBoxIds.clear()
   renderCanvas()
   renderInspector()
+  // The deleted box took its outline and handles with it. When one of them held the caret, it
+  // moves on to the next box on the page instead of falling back to the top of the document.
+  if (document.activeElement === document.body) {
+    const next = page.boxes[Math.min(Math.max(firstIndex, 0), page.boxes.length - 1)]
+    const target = (next && overlays.querySelector(`[data-box="${next.id}"]`)) || stage
+    target.focus?.()
+  }
   status(removed > 1 ? msg("status.box.removedMany", { count: removed }) : msg("status.box.removed"))
 }
 
@@ -2420,14 +2450,19 @@ function duplicateSelectedBox() {
   const box = selectedBox()
   if (!page || !box || projectBusy()) return
   commitLiveFormCheckpoint()
-  checkpoint(undefined, { label: "Nhân bản khung thoại", kind: "box" })
-  const copy = duplicateBox(box)
-  page.boxes.push(copy)
-  state.boxId = copy.id
-  state.selectedBoxIds.clear()
-  state.selectedBoxIds.add(copy.id)
+  // A multi-selection is duplicated as a group, the same way it moves, resizes and deletes, so
+  // "duplicate" never silently drops the members the user had picked.
+  const group = state.selectedBoxIds.size > 1
+    ? page.boxes.filter((item) => state.selectedBoxIds.has(item.id))
+    : [box]
+  checkpoint(undefined, { label: group.length > 1 ? `Nhân bản ${group.length} khung thoại` : "Nhân bản khung thoại", kind: "box" })
+  const copies = group.map((item) => duplicateBox(item))
+  page.boxes.push(...copies)
+  const primary = copies[group.indexOf(box)]
+  state.boxId = primary.id
+  state.selectedBoxIds = new Set(copies.map((item) => item.id))
   render()
-  status(msg("status.box.duplicated"))
+  status(group.length > 1 ? msg("status.box.duplicatedMany", { count: copies.length }) : msg("status.box.duplicated"))
 }
 byId("duplicate-box").onclick = duplicateSelectedBox
 
@@ -3074,6 +3109,7 @@ const gestures = setupGestures({
   ...shared, stage, overlays, pageCanvas, viewport, editorSnapshot,
   readPreferences: () => personalization.read(),
   syncFitLabel: updateFitLabel,
+  restoreSelection: syncSelectionAfterRestore,
   commitLiveForm: commitLiveFormCheckpoint, selectBox, toggleSelectBox,
   addBox, freezeCleanup, rectStyle, paintPreview, renderCleanupOverlay, changePage,
 })
@@ -3125,6 +3161,7 @@ shortcuts = setupShortcuts({
   restoreHistory, duplicateSelectedBox, deleteSelectedBoxes,
   toggleHistoryPanel,
   recordNudge, recordResize, recordRotate,
+  restoreSelection: syncSelectionAfterRestore,
   pageSelection: {
     count: () => state.selectedPageIds.size,
     clear: clearPageSelection,

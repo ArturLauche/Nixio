@@ -819,6 +819,7 @@ export const messages = {
   "status.align.done": "選択中の吹き出しを整列しました。",
   "status.box.added": "吹き出しを追加しました。",
   "status.box.duplicated": "吹き出しを複製しました。",
+  "status.box.duplicatedMany": "{count} 個の吹き出しを複製しました。",
   "status.box.placing": "画像上をクリックまたはドラッグして配置するか、Enter を押します。",
   "status.box.placingCancelled": "配置モードを終了しました。",
   "status.box.removed": "吹き出しを削除しました。",

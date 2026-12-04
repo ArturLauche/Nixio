@@ -245,8 +245,8 @@ Nixio/
 ### 2. Dàn chữ nâng cao, điều hướng và chỉnh khung trực tiếp
 - **Thao tác trực tiếp trên ảnh**:
   - Bấm **+ Khung chữ** rồi bấm/kéo trên ảnh (hoặc nhấn `Enter` khi ảnh đang lấy tiêu điểm), dùng công cụ **Chấm bong bóng tự động** (`bubble`) để bấm 1 chạm tạo khung vừa khít viền bong bóng, hoặc bấm **Quét bong bóng** để nhận diện hàng loạt toàn bộ bong bóng sáng trên trang theo thứ tự đọc RTL/LTR.
-  - Chọn khung để kéo di chuyển (có **hút lưới tự động** vào tâm trang và cạnh/tâm các khung lân cận; giữ `Alt` để tạm tắt), kéo **8 tay cầm co giãn** (hỗ trợ chuẩn cả khung đang xoay), hoặc kéo **tay cầm xoay** phía trên (giữ `Shift` để xoay theo nấc 15°).
-  - **Chọn nhiều khung (`Shift + bấm`)**: Kéo di chuyển cả nhóm, căn hàng 6 hướng (`Trái`, `Giữa ngang`, `Phải`, `Trên`, `Giữa dọc`, `Dưới`), chia đều khoảng cách (`Chia ngang`, `Chia dọc`), **Khớp cỡ chọn**, áp dụng mẫu hoặc xóa hàng loạt.
+  - Chọn khung để kéo di chuyển (có **hút lưới tự động** vào tâm trang và cạnh/tâm các khung lân cận, kèm đường dẫn hướng căn thẳng; giữ `Alt` để tạm tắt), kéo **8 tay cầm co giãn** (hỗ trợ chuẩn cả khung đang xoay; khung xoay nghiêng được giữ sao cho các góc nhìn thấy không rời khỏi trang), hoặc kéo **tay cầm xoay** phía trên (giữ `Shift` để xoay theo nấc 15°). Nhấn `Esc` khi đang kéo để trả khung về vị trí trước khi kéo.
+  - **Chọn nhiều khung (`Shift + bấm`)**: Kéo di chuyển cả nhóm, căn hàng 6 hướng (`Trái`, `Giữa ngang`, `Phải`, `Trên`, `Giữa dọc`, `Dưới`), chia đều khoảng cách (`Chia ngang`, `Chia dọc`), **Khớp cỡ chọn**, áp dụng mẫu, nhân bản cả nhóm (`Ctrl/Cmd+D`) hoặc xóa hàng loạt. Hoàn tác trong lúc đang chọn nhiều khung giữ nguyên nhóm đã chọn.
   - **Thu phóng 25%–400%** bằng nút `−`/`+`, `Ctrl + cuộn chuột` hoặc chuyển nhanh `Vừa trang` / `Kích thước gốc`.
   - **Kéo bàn vẽ (Pan)** bằng công cụ `Kéo bàn vẽ (Hand)`, giữ `Space + kéo` hoặc kéo chuột giữa.
   - Bấm **So sánh gốc** (phím `\`) để ẩn nhanh lớp redraw và chữ, hoặc bấm **Kéo so sánh** (phím `Shift + \`) để dùng thanh kéo rèm Before/After trực quan. Nút **☾ Tối / ☀ Sáng** trên thanh tiêu đề chuyển đổi nhanh **Chế độ tối (Dark Mode)**.
@@ -302,10 +302,10 @@ Nixio/
 | `Alt` + Kéo khung | Tạm tắt hút lưới tự động |
 | `Alt` + Bấm (khi chọn Cọ sao chép nền) | Đặt điểm nguồn sao chép |
 | `G` | Mở nhóm ô **Hình học** của khung đang chọn (chỉ khi không gõ trong ô nhập) |
-| Phím mũi tên (khi chọn khung) | Dịch khung 1 px (giữ `Shift`: 10 px), tự hút lưới trừ khi giữ `Alt` |
+| Phím mũi tên (khi chọn khung) | Dịch khung 1 px (giữ `Shift`: 10 px), tự hút lưới trừ khi giữ `Alt`; dùng được cả khi tiêu điểm đang ở bàn vẽ. Khi chưa chọn khung, mũi tên trái/phải tại bàn vẽ chuyển trang theo hướng đọc |
 | Phím mũi tên khi focus tay cầm co giãn | Đổi kích thước khung 1 px (`Shift`: 10 px) |
 | Phím mũi tên khi focus tay cầm xoay | Xoay 15° (`Shift`: 45°) |
-| `Esc` | Huỷ thao tác phím đang chạy và trả khung về trước khi bắt đầu; huỷ chọn nhiều trang |
+| `Esc` | Huỷ thao tác phím đang chạy và trả khung về trước khi bắt đầu; hủy lượt kéo chuột đang dở; huỷ chọn nhiều trang |
 | `Ctrl / Cmd + A` (khi focus danh sách trang) | Chọn cả chương cho thanh thao tác hàng loạt |
 | `Space` (khi focus một trang trong danh sách) | Chọn / bỏ chọn trang đó |
 | `Delete` / `Backspace` | Xóa khung (hoặc nhóm khung) đang chọn |
