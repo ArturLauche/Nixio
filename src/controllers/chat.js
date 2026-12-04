@@ -492,7 +492,11 @@ export function setupChat({
     const page = index >= 0 ? pages[index] : null
     const boxes = page?.boxes ?? []
     const lines = page?.translationContext?.lines ?? []
-    const sourceOf = (box) => lines.find((line) => line?.text && line.text === box.text)?.source ?? ""
+    // A translated box carries its source line in the stamp the run left behind; the page
+    // context is the fallback for a box the model answered without one.
+    const sourceOf = (box) => (box.translationStamp && box.text === box.translationStamp.output
+      ? box.translationStamp.source
+      : lines.find((line) => line?.text && line.text === box.text)?.source ?? "")
     let settings = {}
     try {
       settings = readTranslationSettings() ?? {}
@@ -1998,10 +2002,13 @@ export function setupChat({
       streamThought = ""
     }
 
+    // Declared outside the try: a turn that is stopped or fails still owes the reader the changes
+    // its tools staged before that happened.
+    let review = null
     try {
       const confirmBulkEdits = Boolean(confirmBulkInput?.checked)
       const autoApply = !reviewEveryChange()
-      const review = createReviewSession({ turnId: `turn_${Date.now()}`, projectId: turnProjectId, pages: state.pages })
+      review = createReviewSession({ turnId: `turn_${Date.now()}`, projectId: turnProjectId, pages: state.pages })
       commitLiveForm?.()
       turnBeforeSnapshot = editorSnapshot?.() ?? null
       turnCheckpointRecorded = false
@@ -2162,6 +2169,21 @@ export function setupChat({
         errEl.append(retryBtn)
       }
       turnEl.append(errEl)
+      // Work the tools staged before the turn ended is real work: it is offered for review like
+      // the proposals of a finished turn, with the same conflict checks, instead of vanishing
+      // with the "stopped" message. A failed turn is not auto-applied, whatever the mode says.
+      const staged = review?.summary?.()
+      if (staged?.total) {
+        renderReviewCard(review, turnEl, { onRetry: retry })
+        if (staged.pending) {
+          notify?.({
+            kind: "info",
+            title: t("agent.review.pendingTitle"),
+            message: t("agent.review.pendingMessage", { count: staged.pending }),
+            key: "ai-review",
+          })
+        }
+      }
       setStatus(stopped ? t("agent.status.stopped") : t("agent.status.failed"))
       // The transcript keeps the steps that did run, and says why the turn ended early.
       recorder.finish({

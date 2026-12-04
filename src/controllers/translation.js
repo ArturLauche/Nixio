@@ -9,6 +9,7 @@ import {
   boxStyleSignature,
   createTranslationMemoryStore,
   normalizeSourceText,
+  sourceTextOf,
   translationMemoryEntryLimit,
   translationMemoryScope,
 } from "../translation-memory.js"
@@ -321,6 +322,12 @@ export function setupTranslation({
     checkpoint(undefined, { label: `Dùng bộ nhớ dịch cho trang ${page.name}`, kind: "translate" })
     const accepted = memory.accept(plan.suggestions, { scope: memoryScope(), page: page.name })
     const applied = memory.apply(plan.suggestions)
+    // A box that took a remembered translation is stamped like one the provider answered: the
+    // next run then knows which line this text came from instead of treating it as a new source.
+    const settings = readTranslationSettings()
+    for (const suggestion of plan.suggestions) {
+      if (suggestion.box) recordBoxTranslation(suggestion.box, { source: suggestion.source, settings, page })
+    }
     status(`Đã dùng ${applied} bản từ bộ nhớ dịch cho trang ${page.name} và duyệt ${accepted.length} cặp.`)
     render()
   }
@@ -418,7 +425,9 @@ export function setupTranslation({
         translationController.signal.throwIfAborted()
         if (lines.length) {
           // A whole-page pass rewrites every box it places, so each one is stamped with the input it
-          // came from and a later box job knows it does not have to send it again.
+          // came from and a later box job knows it does not have to send it again. Lines this pass
+          // could not place join the ones other features left on the page (OCR overlaps, an earlier
+          // script alignment) instead of replacing them.
           placed += applyTranslation(page, lines, (box, line) =>
             recordBoxTranslation(box, { source: line.source, settings, page }))
           skipped += page.unplaced.length
@@ -437,9 +446,9 @@ export function setupTranslation({
                 text: text.slice(0, 240),
               })),
           ].slice(-8)
-        } else {
-          page.unplaced = []
         }
+        // A pass that read no lines says nothing about lines another feature left unplaced, so
+        // those stay on the page.
         page.translationContext = { signature, lines: context }
         page.translationJob = { kind, signature, state: "done" }
         completed++
@@ -509,7 +518,9 @@ export function setupTranslation({
     // are read before anything writes to a box. An approved pair is applied without a provider call
     // and only the boxes the memory cannot answer are sent.
     const scope = translationMemoryScope(settings)
-    const sources = new Map(boxes.map((box) => [box.id, normalizeSourceText(box.text)]))
+    // A box that already shows a translation is re-translated from the line its stamp records,
+    // not from the translation on screen.
+    const sources = new Map(boxes.map((box) => [box.id, normalizeSourceText(sourceTextOf(box))]))
     const plan = memory.plan(boxes, { scope, page: page.name })
     const reused = memory.apply(plan.hits)
     for (const hit of plan.hits) {
@@ -523,7 +534,8 @@ export function setupTranslation({
       return { updated: 0, kept: Math.max(0, page.boxes.length - reused), reused }
     }
     const report = (message) => status(page.name + " · " + message)
-    const translated = await translateBoxesForProvider(settings.provider, page, plan.pending, {
+    const requestBoxes = plan.pending.map((box) => ({ id: box.id, text: sources.get(box.id) ?? "" }))
+    const translated = await translateBoxesForProvider(settings.provider, page, requestBoxes, {
       ...settings,
       notes: translationNotes(settings),
       context,

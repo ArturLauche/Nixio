@@ -5,10 +5,12 @@ import { filenameStem, saveFile } from "../io.js"
 import { translationSignature } from "../translation.js"
 import { exportDialogueScript } from "../tools.js"
 import { lintChapter } from "../linter.js"
+import { lintStyleGuide } from "../style-guide.js"
 import { deriveQaRowMeta } from "../workspace-ui.js"
 import {
   buildQaBoard,
   filterQaFindings,
+  mergeQaRuns,
   qaBlockingFindings,
   qaExportOverrideNote,
   qaFindingBox,
@@ -47,6 +49,9 @@ export function setupExports({
   checkpoint,
   render,
   changed,
+  // The project's edit revision: every edit bumps it, which is what tells the page-status
+  // counts that the linter has to run again.
+  revision = () => 0,
   qaReview,
   notify,
 }) {
@@ -199,14 +204,21 @@ export function setupExports({
     return issues
   }
 
+  // The board runs every zero-token check the project defines: the glossary linter, and the
+  // style guide's quote, casing and SFX rules when the project has one. The guide used to reach
+  // the translation prompt only, so a quote rule could be broken on every page and the preflight
+  // still said the chapter was ready.
   function lintPages(pages) {
     const settings = readTranslationSettings()
-    return lintChapter(pages, {
-      glossaryText: settings.glossary ?? "",
-      sourceLanguage: settings.source ?? "Japanese",
-      targetLanguage: settings.target ?? "Vietnamese",
-      maxIssues: 200,
-    })
+    return mergeQaRuns([
+      lintChapter(pages, {
+        glossaryText: settings.glossary ?? "",
+        sourceLanguage: settings.source ?? "Japanese",
+        targetLanguage: settings.target ?? "Vietnamese",
+        maxIssues: 200,
+      }),
+      lintStyleGuide(pages, settings.styleGuide, { maxIssues: 200 }),
+    ])
   }
 
   // --- QA triage board -------------------------------------------------------------------------
@@ -595,5 +607,33 @@ export function setupExports({
     }
   }
 
-  return { openZipExport, syncProfileSummary, collectProblems, revealProblem }
+  // Open findings per page, for the explorer's status dot and the status-bar summary. The
+  // linters run only when their input changed: every edit bumps the project revision, a triage
+  // decision bumps the review revision, and the glossary, the language pair and the style guide
+  // are read with them.
+  let openIssueCache = { key: null, counts: new WeakMap() }
+  function openIssueCounts() {
+    const settings = readTranslationSettings()
+    const key = JSON.stringify([
+      revision?.(), qaReview?.revision, settings.glossary, settings.source, settings.target, settings.styleGuide,
+    ])
+    if (key !== openIssueCache.key) {
+      const counts = new WeakMap()
+      for (const finding of buildQaBoard(lintPages(state.pages), qaReview?.review?.()).findings) {
+        if (finding.state !== "open") continue
+        const page = state.pages[finding.pageIndex - 1]
+        if (page) counts.set(page, (counts.get(page) ?? 0) + 1)
+      }
+      openIssueCache = { key, counts }
+    }
+    return openIssueCache.counts
+  }
+
+  return {
+    openZipExport,
+    syncProfileSummary,
+    collectProblems,
+    revealProblem,
+    openIssues: (page) => (page ? openIssueCounts().get(page) ?? 0 : 0),
+  }
 }

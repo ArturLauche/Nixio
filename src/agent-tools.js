@@ -4,7 +4,11 @@ import { autoFitBox as defaultAutoFitBox, clamp, makeBox as defaultMakeBox, text
 import { changeKey, changeWithinScope, clonePagesForDraft, describeChange, diffGlossaryChange, diffPages, isRejectedChange } from "./agent-review.js"
 import { lintChapter } from "./linter.js"
 import { cleanupRectangle } from "./cleanup.js"
-import { addLayer, addStroke, cleanLayerName, layerLimit, layerOpacity, layerVisible, pageLayers, removeLayer, strokeLayer, strokeVisible, ensurePageLayers, layerNameLimit } from "./layers.js"
+import {
+  addLayer, addStroke, cleanLayerName, ensurePageLayers, layerLimit, layerLocked, layerNameLimit,
+  layerOpacity, layerVisible, pageLayers, removeLayer, setLayerLocked, strokeLayer, strokeTarget,
+  strokeVisible,
+} from "./layers.js"
 import { applyPageTone } from "./page-tone.js"
 import { overlapScore, toCoordinates, toRectangle } from "./placement.js"
 import { validateRetouchStroke } from "./retouch.js"
@@ -214,6 +218,9 @@ export function createAgentTools({
 }) {
   // Spilled tool output lives with this tools object, so one chat session never reads another's.
   const spillStore = createSpillStore()
+  // Spilled tool output belongs to the project it was read from: the ids are sequential, so
+  // without this a later project could recall the previous project's dialogue by guessing one.
+  let spillProjectId = state.projectId ?? null
   let currentTodos = []
   let currentPlan = null
   let reviewSession = null
@@ -365,7 +372,7 @@ export function createAgentTools({
       name: "inspect_editor_state",
       category: "read",
       isConcurrencySafe: true,
-      description: "Read bounded canvas, selection, layer, cleanup-mask and retouch metadata. No pixels, files or native handles; layer locking is not supported.",
+      description: "Read bounded canvas, selection, layer, cleanup-mask and retouch metadata. No pixels, files or native handles. A layer with locked: true refuses paint, restyle, reorder and deletion until update_layer unlocks it.",
       parameters: {
         type: "object",
         properties: {
@@ -400,7 +407,7 @@ export function createAgentTools({
           position: position + 1,
           visible: layerVisible(layer),
           opacity: layerOpacity(layer),
-          locked: null,
+          locked: layerLocked(layer),
           active: layer.id === state.layerId,
           retouchCount: byLayer.get(layer.id) ?? 0,
         }))
@@ -411,7 +418,7 @@ export function createAgentTools({
             pageIndex: index + 1,
             dimensions: { width: page.image?.naturalWidth ?? 0, height: page.image?.naturalHeight ?? 0 },
             originalAvailable: Boolean(page.originalFile && page.originalImage),
-            layerLockingSupported: false,
+            layerLockingSupported: true,
             layers,
             selection: {
               total: selected.length,
@@ -442,7 +449,7 @@ export function createAgentTools({
       name: "update_layer",
       category: "write",
       sandbox: { dom: true },
-      description: "Chỉnh một lớp của trang (ẩn/hiện, độ đục, tên, thứ tự) theo layerId lấy từ inspect_editor_state. Thứ tự tính từ dưới lên: lớp trên cùng che các lớp dưới. Không tạo hay xóa lớp.",
+      description: "Chỉnh một lớp của trang (ẩn/hiện, độ đục, tên, thứ tự, khóa) theo layerId lấy từ inspect_editor_state. Thứ tự tính từ dưới lên: lớp trên cùng che các lớp dưới. Không tạo hay xóa lớp. Một lớp đã khóa (locked: true) từ chối mọi thay đổi khác cho đến khi được mở khóa bằng locked: false.",
       parameters: {
         type: "object",
         properties: {
@@ -452,6 +459,7 @@ export function createAgentTools({
           opacity: { type: "number", description: "Độ đục 0..1 (1 là đục hoàn toàn)." },
           name: { type: "string", description: `Tên mới (tối đa ${layerNameLimit} ký tự).` },
           move: { type: "string", enum: ["up", "down", "top", "bottom"], description: "Đưa lớp lên/xuống một bậc hoặc lên trên cùng/xuống dưới cùng." },
+          locked: { type: "boolean", description: "Khóa (true) hoặc mở khóa (false) lớp. Lớp đã khóa không vẽ vào, không đổi thuộc tính và không xóa được." },
         },
         required: ["layerId"],
         additionalProperties: false,
@@ -463,16 +471,21 @@ export function createAgentTools({
         if (!pageLayers(page).some((layer) => layer.id === id)) {
           throw new Error(`Không tìm thấy lớp "${id}" trên trang ${index + 1}. Gọi inspect_editor_state để lấy layerId.`)
         }
+        if (args?.locked === undefined && args?.visible === undefined && args?.opacity === undefined && !args?.name && !args?.move) {
+          throw new Error("Cần ít nhất một thay đổi: visible, opacity, name, move hoặc locked.")
+        }
+        // A locked layer refuses everything but being unlocked, the same as in the layer panel.
+        if (layerLocked(pageLayers(page).find((layer) => layer.id === id)) && args?.locked !== false) {
+          throw new Error(`Lớp "${id}" trên trang ${index + 1} đã khóa. Mở khóa bằng locked: false trước khi đổi thuộc tính khác.`)
+        }
         const name = cleanLayerName(args?.name)
         if (typeof args?.name === "string" && !name) throw new Error("Tên lớp không được rỗng.")
         if (args?.opacity !== undefined && !Number.isFinite(args.opacity)) throw new Error("opacity phải là số từ 0 đến 1.")
-        if (args?.visible === undefined && args?.opacity === undefined && !name && !args?.move) {
-          throw new Error("Cần ít nhất một thay đổi: visible, opacity, name hoặc move.")
-        }
         commitLiveForm?.()
         checkpoint()
         const layers = ensurePageLayers(page)
         const layer = layers.find((item) => item.id === id)
+        if (typeof args.locked === "boolean") setLayerLocked(layer, args.locked)
         if (typeof args.visible === "boolean") layer.visible = args.visible
         if (args.opacity !== undefined) layer.opacity = clamp(args.opacity, 0, 1)
         if (name) layer.name = name
@@ -486,7 +499,10 @@ export function createAgentTools({
         render()
         return {
           summary: `Trang ${index + 1}: lớp "${layer.name}" ${layerVisible(layer) ? "hiện" : "ẩn"}, độ đục ${Math.round(layerOpacity(layer) * 100)}%, vị trí ${target + 1}/${layers.length}`,
-          data: { pageIndex: index + 1, id: layer.id, name: layer.name, visible: layerVisible(layer), opacity: layerOpacity(layer), position: target + 1, layerCount: layers.length },
+          data: {
+            pageIndex: index + 1, id: layer.id, name: layer.name, visible: layerVisible(layer),
+            opacity: layerOpacity(layer), locked: layerLocked(layer), position: target + 1, layerCount: layers.length,
+          },
         }
       },
     },
@@ -718,6 +734,10 @@ export function createAgentTools({
         if (args.layerId !== undefined && !pageLayers(page).some((layer) => layer.id === args.layerId && layer.kind === "retouch")) {
           throw new Error(`Không có lớp retouch "${args.layerId}" trên trang ${index + 1}.`)
         }
+        // A locked brush layer keeps its strokes; the gesture in the editor refuses the same way.
+        if (layerLocked(strokeTarget(page, args.layerId))) {
+          throw new Error(`Lớp retouch "${strokeTarget(page, args.layerId).name}" trên trang ${index + 1} đã khóa. Mở khóa bằng update_layer hoặc chọn lớp khác.`)
+        }
         commitLiveForm?.()
         checkpoint()
         // The review diff finds a staged stroke by this id; a direct (unreviewed) call never adds it.
@@ -751,6 +771,11 @@ export function createAgentTools({
         if (!page) throw new Error("Chưa có trang nào để thêm lớp.")
         const layers = pageLayers(page)
         if (layers.length >= layerLimit) throw new Error(`Trang ${index + 1} đã đủ ${layerLimit} lớp.`)
+        // A cleanup or text layer paints every cleanup patch or every box on the page, so a second
+        // one would paint that content twice; it can only be added back when the page has none.
+        if (args?.kind !== "retouch" && layers.some((layer) => layer.kind === args?.kind)) {
+          throw new Error(`Trang ${index + 1} đã có lớp ${args.kind}; dùng update_layer để chỉnh lớp đó.`)
+        }
         const textIndex = layers.findIndex((layer) => layer.kind === "text")
         const at = Number.isInteger(args?.position)
           ? clamp(args.position - 1, 0, layers.length)
@@ -788,6 +813,7 @@ export function createAgentTools({
         const layer = layers.find((item) => item.id === args?.layerId)
         if (!layer) throw new Error(`Không tìm thấy lớp "${args?.layerId}" trên trang ${index + 1}.`)
         if (layers.length <= 1) throw new Error("Không thể xóa lớp cuối cùng của trang.")
+        if (layerLocked(layer)) throw new Error(`Lớp "${layer.name}" trên trang ${index + 1} đã khóa. Mở khóa bằng update_layer trước khi xóa.`)
         commitLiveForm?.()
         checkpoint()
         removeLayer(page, layer.id)
@@ -906,6 +932,7 @@ export function createAgentTools({
           font: { type: "string", description: "Tên font chữ." },
           color: { type: "string", description: "Màu chữ dạng #rrggbb." },
           align: { type: "string", enum: ["left", "center", "right"] },
+          rotation: { type: "number", description: "Góc xoay khung theo độ (-180..180)." },
           bold: { type: "boolean" },
           italic: { type: "boolean" },
           uppercase: { type: "boolean" },
@@ -931,8 +958,18 @@ export function createAgentTools({
           cleanupFeather: { type: "integer", description: `Làm mềm mép vùng xóa theo pixel (0..${cleanupFeatherLimit}).` },
         },
         required: ["boxId"],
+        // A field the tool does not know is refused instead of being dropped without a word, so
+        // the model hears why its edit changed nothing.
+        additionalProperties: false,
       },
       async run(args) {
+        // A misspelled or unknown argument is refused before anything is edited: dropping it
+        // without a word let the tool report success for an edit that never happened.
+        for (const field of ["color", "strokeColor", "shadowColor", "fillColor"]) {
+          if (args?.[field] !== undefined && args[field] !== null && !hexColor.test(String(args[field]))) {
+            throw new Error(`"${field}" phải là màu dạng #rrggbb (ví dụ #1a2b3c), nhận được "${String(args[field]).slice(0, 24)}".`)
+          }
+        }
         const { page } = resolvePage(state, selectedPage, args?.pageIndex)
         // The current page is always truthy, so the lookup has to fall back when the id is not on
         // it: a box the model just created (or read) may live on another page of the chapter.
@@ -946,6 +983,7 @@ export function createAgentTools({
         checkpoint()
         if (typeof args.text === "string" && args.text.trim()) box.text = args.text.trim()
         if (Number.isFinite(args.size)) box.size = clamp(Math.round(args.size), 8, 400)
+        if (Number.isFinite(args.rotation)) box.rotation = clamp(Math.round(args.rotation), -180, 180)
         if (typeof args.font === "string" && args.font.trim()) {
           // A staged box is not in the project yet, so the review must not teach the font picker a
           // family the user could still reject; the render that places the box registers it.
@@ -1019,6 +1057,7 @@ export function createAgentTools({
           cleanup: { type: "boolean", description: "Bật xóa chữ gốc trong khung." },
         },
         required: ["text"],
+        additionalProperties: false,
       },
       async run(args) {
         const { page } = resolvePage(state, selectedPage, args?.pageIndex)
@@ -1111,14 +1150,27 @@ export function createAgentTools({
           wholeWord: Boolean(args?.wholeWord),
           includeUnplaced: Boolean(args?.includeUnplaced),
         }
-        const preview = findMatches(state.pages, query, opts)
-        if (!preview.length) return { summary: `Không có khung nào chứa "${query}"`, data: { replacedItems: 0, replacedOccurrences: 0, skippedEmpty: 0 } }
+        // Only boxes are part of the review: a change to an unplaced line could not be shown,
+        // accepted or undone row by row, so those lines are counted and left for the user instead
+        // of being edited and then silently dropped by the apply step.
+        const unplacedMatches = findMatches(state.pages, query, { ...opts, includeUnplaced: true })
+          .filter((match) => match.isUnplaced).length
+        const preview = findMatches(state.pages, query, { ...opts, includeUnplaced: false })
+        if (!preview.length) {
+          return unplacedMatches
+            ? {
+              summary: `${unplacedMatches} dòng khớp chỉ nằm trong hàng chờ "Chưa đặt"; đặt các dòng này lên trang rồi mới thay thế được.`,
+              data: { replacedItems: 0, replacedOccurrences: 0, skippedEmpty: 0, unplacedMatches },
+            }
+            : { summary: `Không có khung nào chứa "${query}"`, data: { replacedItems: 0, replacedOccurrences: 0, skippedEmpty: 0, unplacedMatches: 0 } }
+        }
         checkpoint()
-        const result = replaceMatches(state.pages, query, String(args?.replacement ?? ""), opts)
+        const result = replaceMatches(state.pages, query, String(args?.replacement ?? ""), { ...opts, includeUnplaced: false })
         render()
         return {
-          summary: `Đã thay ${result.replacedOccurrences} vị trí trong ${result.replacedItems} mục`,
-          data: result,
+          summary: `Đã thay ${result.replacedOccurrences} vị trí trong ${result.replacedItems} khung` +
+            (unplacedMatches ? `; ${unplacedMatches} dòng trong hàng chờ "Chưa đặt" không đổi, hãy đặt chúng lên trang trước` : ""),
+          data: { ...result, unplacedMatches },
         }
       },
     },
@@ -2104,6 +2156,11 @@ export function createAgentTools({
     },
     async execute(name, args, { allowEdits = true, allowWebSearch = true, planMode = false, confirmBulkEdits = false, forceWriteApproval = false, signal, callId = "" } = {}) {
       if (projectChanged()) return { ok: false, error: "AGENT_REVIEW_PROJECT_CHANGED" }
+      const projectId = state.projectId ?? null
+      if (spillProjectId !== projectId) {
+        spillStore.clear()
+        spillProjectId = projectId
+      }
       const activeReview = reviewSession
       const flags = { allowEdits, allowWebSearch, planMode }
       const tool = registry.get(name)
