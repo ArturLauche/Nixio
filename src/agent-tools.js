@@ -214,6 +214,9 @@ export function createAgentTools({
 }) {
   // Spilled tool output lives with this tools object, so one chat session never reads another's.
   const spillStore = createSpillStore()
+  // Spilled tool output belongs to the project it was read from: the ids are sequential, so
+  // without this a later project could recall the previous project's dialogue by guessing one.
+  let spillProjectId = state.projectId ?? null
   let currentTodos = []
   let currentPlan = null
   let reviewSession = null
@@ -906,6 +909,7 @@ export function createAgentTools({
           font: { type: "string", description: "Tên font chữ." },
           color: { type: "string", description: "Màu chữ dạng #rrggbb." },
           align: { type: "string", enum: ["left", "center", "right"] },
+          rotation: { type: "number", description: "Góc xoay khung theo độ (-180..180)." },
           bold: { type: "boolean" },
           italic: { type: "boolean" },
           uppercase: { type: "boolean" },
@@ -931,8 +935,18 @@ export function createAgentTools({
           cleanupFeather: { type: "integer", description: `Làm mềm mép vùng xóa theo pixel (0..${cleanupFeatherLimit}).` },
         },
         required: ["boxId"],
+        // A field the tool does not know is refused instead of being dropped without a word, so
+        // the model hears why its edit changed nothing.
+        additionalProperties: false,
       },
       async run(args) {
+        // A misspelled or unknown argument is refused before anything is edited: dropping it
+        // without a word let the tool report success for an edit that never happened.
+        for (const field of ["color", "strokeColor", "shadowColor", "fillColor"]) {
+          if (args?.[field] !== undefined && args[field] !== null && !hexColor.test(String(args[field]))) {
+            throw new Error(`"${field}" phải là màu dạng #rrggbb (ví dụ #1a2b3c), nhận được "${String(args[field]).slice(0, 24)}".`)
+          }
+        }
         const { page } = resolvePage(state, selectedPage, args?.pageIndex)
         // The current page is always truthy, so the lookup has to fall back when the id is not on
         // it: a box the model just created (or read) may live on another page of the chapter.
@@ -946,6 +960,7 @@ export function createAgentTools({
         checkpoint()
         if (typeof args.text === "string" && args.text.trim()) box.text = args.text.trim()
         if (Number.isFinite(args.size)) box.size = clamp(Math.round(args.size), 8, 400)
+        if (Number.isFinite(args.rotation)) box.rotation = clamp(Math.round(args.rotation), -180, 180)
         if (typeof args.font === "string" && args.font.trim()) {
           // A staged box is not in the project yet, so the review must not teach the font picker a
           // family the user could still reject; the render that places the box registers it.
@@ -1019,6 +1034,7 @@ export function createAgentTools({
           cleanup: { type: "boolean", description: "Bật xóa chữ gốc trong khung." },
         },
         required: ["text"],
+        additionalProperties: false,
       },
       async run(args) {
         const { page } = resolvePage(state, selectedPage, args?.pageIndex)
@@ -1111,14 +1127,27 @@ export function createAgentTools({
           wholeWord: Boolean(args?.wholeWord),
           includeUnplaced: Boolean(args?.includeUnplaced),
         }
-        const preview = findMatches(state.pages, query, opts)
-        if (!preview.length) return { summary: `Không có khung nào chứa "${query}"`, data: { replacedItems: 0, replacedOccurrences: 0, skippedEmpty: 0 } }
+        // Only boxes are part of the review: a change to an unplaced line could not be shown,
+        // accepted or undone row by row, so those lines are counted and left for the user instead
+        // of being edited and then silently dropped by the apply step.
+        const unplacedMatches = findMatches(state.pages, query, { ...opts, includeUnplaced: true })
+          .filter((match) => match.isUnplaced).length
+        const preview = findMatches(state.pages, query, { ...opts, includeUnplaced: false })
+        if (!preview.length) {
+          return unplacedMatches
+            ? {
+              summary: `${unplacedMatches} dòng khớp chỉ nằm trong hàng chờ "Chưa đặt"; đặt các dòng này lên trang rồi mới thay thế được.`,
+              data: { replacedItems: 0, replacedOccurrences: 0, skippedEmpty: 0, unplacedMatches },
+            }
+            : { summary: `Không có khung nào chứa "${query}"`, data: { replacedItems: 0, replacedOccurrences: 0, skippedEmpty: 0, unplacedMatches: 0 } }
+        }
         checkpoint()
-        const result = replaceMatches(state.pages, query, String(args?.replacement ?? ""), opts)
+        const result = replaceMatches(state.pages, query, String(args?.replacement ?? ""), { ...opts, includeUnplaced: false })
         render()
         return {
-          summary: `Đã thay ${result.replacedOccurrences} vị trí trong ${result.replacedItems} mục`,
-          data: result,
+          summary: `Đã thay ${result.replacedOccurrences} vị trí trong ${result.replacedItems} khung` +
+            (unplacedMatches ? `; ${unplacedMatches} dòng trong hàng chờ "Chưa đặt" không đổi, hãy đặt chúng lên trang trước` : ""),
+          data: { ...result, unplacedMatches },
         }
       },
     },
@@ -2104,6 +2133,11 @@ export function createAgentTools({
     },
     async execute(name, args, { allowEdits = true, allowWebSearch = true, planMode = false, confirmBulkEdits = false, forceWriteApproval = false, signal, callId = "" } = {}) {
       if (projectChanged()) return { ok: false, error: "AGENT_REVIEW_PROJECT_CHANGED" }
+      const projectId = state.projectId ?? null
+      if (spillProjectId !== projectId) {
+        spillStore.clear()
+        spillProjectId = projectId
+      }
       const activeReview = reviewSession
       const flags = { allowEdits, allowWebSearch, planMode }
       const tool = registry.get(name)

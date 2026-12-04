@@ -237,9 +237,24 @@ export async function readSseEvents(body, onData) {
 // JSON-encoded string emitted by local/quantized models, so it is decoded, and repaired when needed.
 // Arguments that cannot be parsed or repaired are flagged instead of silently becoming {}: running
 // a tool with empty arguments hides the model's mistake, while an explicit error lets it retry.
-function readToolArgs(value) {
+//
+// `cutOff` is set when the provider stopped on its output-token limit. Repairing is then wrong: the
+// only thing wrong with the JSON is that it ends half way, and closing the string would hand the
+// tool a truncated sentence (half a replacement text, for example) as if the model wrote it on
+// purpose. A call that is complete valid JSON is still fine, because the cut may have landed after
+// it.
+function readToolArgs(value, { cutOff = false } = {}) {
   if (value === undefined || value === null) return { args: {} }
   if (typeof value === "string") {
+    if (cutOff) {
+      try {
+        const parsed = JSON.parse(value)
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return { args: parsed }
+      } catch {
+        // Falls through to the cut-off error below.
+      }
+      return { args: {}, argsError: "Tool arguments were cut off by the output-token limit before the call was complete." }
+    }
     const result = repairJson(value)
     if (result.ok) return { args: result.value }
     return { args: {}, argsError: "Tool arguments are not valid JSON and could not be repaired." }
@@ -532,10 +547,11 @@ async function callOpenAiStep({ settings, thread, toolDefs, signal, stream = fal
         }
       }
     })
+    const cutOff = finishReason === "length"
     let toolCalls = [...toolMap.values()]
       .sort((a, b) => a.order - b.order)
       .map((item, index) => {
-        return { id: item.id || "call_" + (index + 1), name: item.name, ...readToolArgs(item.argumentsText) }
+        return { id: item.id || "call_" + (index + 1), name: item.name, ...readToolArgs(item.argumentsText, { cutOff }) }
       })
       .filter((tc) => tc.name)
     if (!toolCalls.length && rawText.includes("<tool_call>")) {
@@ -573,7 +589,7 @@ async function callOpenAiStep({ settings, thread, toolDefs, signal, stream = fal
       return {
         id: tc.id || "call_" + (index + 1),
         name: tc.function?.name || "",
-        ...readToolArgs(tc.function?.arguments),
+        ...readToolArgs(tc.function?.arguments, { cutOff: choice?.finish_reason === "length" }),
       }
     }).filter((tc) => tc.name)
   } else if (rawText.includes("<tool_call>")) {

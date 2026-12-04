@@ -16,7 +16,7 @@ export const CHANGE_FIELDS = [
   "bold", "italic", "uppercase", "vertical", "bubbleFit",
   "warp", "warpAmount", "lineHeight", "strokeWidth", "strokeColor",
   "shadowBlur", "shadowColor", "fill", "fillShape", "fillColor",
-  "cleanup", "cleanupMode", "cleanupExpand", "cleanupFeather", "x", "y", "w", "h",
+  "cleanup", "cleanupMode", "cleanupExpand", "cleanupFeather", "x", "y", "w", "h", "rotation",
 ]
 
 // Layer properties a tool may propose. A layer row addresses `layerId` instead of a box.
@@ -60,11 +60,12 @@ export const FIELD_LABELS = {
   y: "Vị trí dọc",
   w: "Chiều rộng",
   h: "Chiều cao",
+  rotation: "Góc xoay",
   glossary: "Bảng thuật ngữ",
 }
 
 const NUMBER_FIELDS = new Set([
-  "x", "y", "w", "h", "size", "warpAmount", "lineHeight", "strokeWidth", "shadowBlur",
+  "x", "y", "w", "h", "rotation", "size", "warpAmount", "lineHeight", "strokeWidth", "shadowBlur",
   "cleanupExpand", "cleanupFeather", "opacity",
 ])
 
@@ -432,7 +433,8 @@ function reviewConflict(pages, change, glossaryField, addedLayerIds = new Set())
   const box = page.boxes?.find((item) => item.id === change.boxId)
   if (change.kind === "added") return Boolean(box)
   if (!box) return true
-  // Only reviewed fields count: untracked box data such as rotation must not block a deletion.
+  // The whole tracked box counts: a box the user edited in any reviewed field after the proposal
+  // is not the one that was reviewed.
   if (change.kind === "removed") return !unchanged(snapshotBox(box), change.before)
   return !sameValue(normalizeValue(change.field, box[change.field]), change.before)
 }
@@ -482,7 +484,10 @@ function applyOne(pages, change, glossaryField) {
   }
   if (change.kind === "added") {
     if (!change.after) return false
-    const box = { ...change.after }
+    // The box has to satisfy the project validator on its own: a later save re-reads every field,
+    // and a missing one (rotation used to be left out of the snapshot) made the whole project
+    // unsavable.
+    const box = { rotation: 0, ...change.after }
     page.boxes = [...(page.boxes ?? []), box]
     return true
   }
