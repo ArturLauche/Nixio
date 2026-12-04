@@ -37,6 +37,10 @@ export function setupGestures({
   render,
   projectBusy,
   changePage,
+  // Leaving fit re-labels the toolbar toggle. The owner of that button redraws its label span,
+  // because replacing the button's text here would drop the span (and its icon) that every later
+  // fit/undo redraw expects.
+  syncFitLabel = () => {},
   readPreferences = () => ({}),
 }) {
   let gesture
@@ -128,7 +132,7 @@ export function setupGestures({
     const focus = point(anchor)
     state.zoom = next
     state.fit = false
-    byId("fit-page").textContent = "Kích thước gốc"
+    syncFitLabel()
     renderCanvas()
     restoreAnchor(focus, anchor)
   }

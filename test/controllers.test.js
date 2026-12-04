@@ -3,6 +3,9 @@ import { readFile } from "node:fs/promises"
 import test from "node:test"
 import { createQaReviewStore, qaExportOverrideNote } from "../src/qa-review.js"
 
+const main = await readFile(new URL("../src/main.js", import.meta.url), "utf8")
+const gestures = await readFile(new URL("../src/controllers/gestures.js", import.meta.url), "utf8")
+
 const desktopCalls = { tasks: [], cancelled: [] }
 
 function fakeElement(tag = "div") {
@@ -729,6 +732,7 @@ function setupZoom({ state, page, canvasWidth }) {
     height: Math.round(page.image.naturalHeight * scale),
   })
   const renders = []
+  const fitLabelSyncs = []
   return controllers("gestures").then(({ setupGestures }) => {
     const api = setupGestures({
       ...baseArguments(byId, state),
@@ -751,8 +755,9 @@ function setupZoom({ state, page, canvasWidth }) {
       },
       renderInspector() {},
       changePage() {},
+      syncFitLabel() { fitLabelSyncs.push(state.fit) },
     })
-    return { api, byId, viewport, pageCanvas, renders }
+    return { api, byId, viewport, pageCanvas, renders, fitLabelSyncs }
   })
 }
 
@@ -926,6 +931,32 @@ test("ctrl+wheel keeps the image point under the cursor after zooming", async ()
   assert.ok(Math.abs((cursor.clientX - after.left) / after.width - before.x) < 1e-9, "x anchor holds")
   assert.ok(Math.abs((cursor.clientY - after.top) / after.height - before.y) < 1e-9, "y anchor holds")
   assert.ok(viewport.scrollLeft > 0 && viewport.scrollTop > 0, "the viewport scrolls to keep the anchor")
+})
+
+test("leaving fit hands the toggle label to its owner instead of rewriting the button", async () => {
+  const state = { pages: [], zoom: null, fit: true }
+  const page = { id: "p1", name: "page-1", boxes: [], image: { naturalWidth: 4000, naturalHeight: 6000 } }
+  const { byId, fitLabelSyncs } = await setupZoom({ state, page, canvasWidth: 720 })
+  const fitButton = byId("fit-page")
+  // The real button is an icon plus a label span; the owner of the button redraws that span.
+  fitButton.textContent = ""
+
+  byId("zoom-in").onclick()
+  assert.equal(state.fit, false)
+  assert.deepEqual(fitLabelSyncs, [false], "the zoom step asks the owner to relabel the toggle once")
+
+  byId("zoom-in").onclick()
+  assert.deepEqual(fitLabelSyncs, [false, false])
+
+  // A step that lands on the current zoom changes nothing, so the label is not touched either.
+  const before = fitLabelSyncs.length
+  byId("zoom-out").onclick()
+  byId("zoom-in").onclick()
+  assert.equal(fitLabelSyncs.length, before + 2)
+  assert.equal(fitButton.textContent, "", "the gesture never writes text into the toolbar button")
+  // The editor wires the real label redraw to that hook: without it the button keeps saying "Fit".
+  assert.match(main, /syncFitLabel: updateFitLabel/)
+  assert.doesNotMatch(gestures, /fit-page"\)\.textContent/)
 })
 
 test("the token accounting panel shows the running cost, takes a price, warns and resets", async () => {

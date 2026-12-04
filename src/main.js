@@ -3073,6 +3073,7 @@ const shared = {
 const gestures = setupGestures({
   ...shared, stage, overlays, pageCanvas, viewport, editorSnapshot,
   readPreferences: () => personalization.read(),
+  syncFitLabel: updateFitLabel,
   commitLiveForm: commitLiveFormCheckpoint, selectBox, toggleSelectBox,
   addBox, freezeCleanup, rectStyle, paintPreview, renderCleanupOverlay, changePage,
 })
