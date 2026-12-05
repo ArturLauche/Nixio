@@ -1874,6 +1874,26 @@ details.tree-node[open] > summary .icon:first-child {
   display: none;
 }
 
+.credential-status[data-error="true"] {
+  color: var(--danger, #c0392b);
+}
+
+.field-hint {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent, inherit);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .segmented {
   display: grid;
   grid-auto-flow: column;
