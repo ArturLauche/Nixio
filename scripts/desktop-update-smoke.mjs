@@ -61,11 +61,22 @@ function exited(emitter, description) {
   )
 }
 
-function closed(connection, description) {
-  return once(connection, "disconnected", { signal: AbortSignal.timeout(20000) }).then(
-    () => undefined,
-    (error) => { throw new Error("Timed out waiting for " + description, { cause: error }) },
-  )
+// A CDP connection can outlive the process long enough to miss its close frame, so the removed
+// DevToolsActivePort file is the exit signal and the connection is closed defensively.
+async function closed(connection, description) {
+  let disconnected = false
+  once(connection, "disconnected").then(() => { disconnected = true }, () => { disconnected = true })
+  const deadline = Date.now() + 20000
+  while (Date.now() < deadline) {
+    const portGone = (await readFile(devtools, "utf8").catch(() => null)) === null
+    const lockGone = (await stat(path.join(profile, "SingletonLock")).catch(() => null)) === null
+    if (disconnected || (portGone && lockGone)) {
+      await connection.close().catch(() => {})
+      return
+    }
+    await delay(100)
+  }
+  throw new Error("Timed out waiting for " + description)
 }
 
 let app
@@ -228,7 +239,7 @@ try {
   const invoke = page.locator("#update-reveal").click().catch((error) => {
     if (!/closed|destroyed/i.test(error.message)) throw error
   })
-  const [[code]] = await Promise.all([exit, invoke])
+  const [code] = await Promise.all([exit, invoke])
   assert.equal(code, 0)
   app = null
 
@@ -240,10 +251,10 @@ try {
   assert.equal(await updated.evaluate(async () => (await window.khungThoaiDesktop.appInfo()).version), next)
   await waitFor(() => manager.state().recovery === null, "acknowledgement after loading the project")
   const disconnected = closed(restarted, "the updated app to close")
-  await Promise.all([
-    updated.evaluate(() => { window.khungThoaiDesktop.closeWindow().catch(() => {}) }).catch(() => {}),
-    disconnected,
-  ])
+  // The renderer may be torn down before the IPC reply arrives, so never await the evaluate;
+  // the bounded disconnect wait is the exit signal.
+  updated.evaluate(() => { window.khungThoaiDesktop.closeWindow().catch(() => {}) }).catch(() => {})
+  await disconnected
   restarted = null
 
   // A verified envelope can still contain an app that fails to start. The actual packaged
@@ -265,10 +276,8 @@ try {
   assert.equal(await restored.evaluate(async () => (await window.khungThoaiDesktop.appInfo()).version), next)
   assert.equal(await restored.evaluate(async () => (await window.khungThoaiDesktop.updateState()).failedVersion), broken)
   const restoredExit = closed(restarted, "the restored app to close")
-  await Promise.all([
-    restored.evaluate(() => { window.khungThoaiDesktop.closeWindow().catch(() => {}) }).catch(() => {}),
-    restoredExit,
-  ])
+  restored.evaluate(() => { window.khungThoaiDesktop.closeWindow().catch(() => {}) }).catch(() => {})
+  await restoredExit
   restarted = null
 
   // The selected core must own runtime fixes even when the installed bootstrap has an older manager.
@@ -313,10 +322,8 @@ try {
   assert.equal(await embeddedPage.evaluate(async () => (await window.khungThoaiDesktop.appInfo()).version), embedded)
   await embeddedPage.getByText("Draft before update", { exact: true }).first().waitFor({ state: "attached" })
   const embeddedExit = closed(restarted, "the rolled-back app to close")
-  await Promise.all([
-    embeddedPage.evaluate(() => { window.khungThoaiDesktop.closeWindow().catch(() => {}) }).catch(() => {}),
-    embeddedExit,
-  ])
+  embeddedPage.evaluate(() => { window.khungThoaiDesktop.closeWindow().catch(() => {}) }).catch(() => {})
+  await embeddedExit
   restarted = null
 
   // A clean foreground update after the rollback: no corrupted backup and no intermediate retry.
@@ -376,10 +383,8 @@ try {
   await cleanPageAfter.getByText("Draft before update", { exact: true }).first().waitFor({ state: "attached" })
   await waitFor(() => manager.state().recovery === null, "clean one-click project recovery")
   const cleanPageExit = closed(restarted, "the updated app to close after the clean one-click")
-  await Promise.all([
-    cleanPageAfter.evaluate(() => { window.khungThoaiDesktop.closeWindow().catch(() => {}) }).catch(() => {}),
-    cleanPageExit,
-  ])
+  cleanPageAfter.evaluate(() => { window.khungThoaiDesktop.closeWindow().catch(() => {}) }).catch(() => {})
+  await cleanPageExit
   restarted = null
   console.log("PASS: clean one-click, backup retry, recovery and manual rollback from an updated core")
 } finally {
