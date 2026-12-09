@@ -356,6 +356,7 @@ Nixio/
 │   ├── desktop-build.mjs       # Build native C# + Vite + @electron/packager (.app trên macOS)
 │   ├── package-release.mjs     # Đóng gói .deb / .rpm / .tar.gz / .zip / Inno Setup .exe; .app, .dmg + ký & notarise macOS; manifest đầu vào tái lập
 │   ├── verify-release-repro.mjs # Build hai lần & đối chiếu digest artifact (reproducible build gate)
+│   ├── verify-release-upgrade.mjs # Cổng kiểm chứng nâng cấp bộ cài đặt (Fedora RPM, Debian, Windows, macOS) & gói nhẹ đã ký
 │   ├── desktop-smoke.mjs       # Kiểm thử E2E Playwright cho bản Electron đóng gói (giải mã đường dẫn .app trên macOS)
 │   ├── benchmark.mjs           # Đối chứng chất lượng redraw/OCR
 │   ├── agent-eval.mjs          # Chấm output AI offline bằng fixture vàng (glossary, ID, tool, token)
@@ -364,10 +365,10 @@ Nixio/
 │   ├── visual-regression.mjs   # So khớp ảnh chụp giao diện với baseline (chỉ cập nhật khi có phê duyệt)
 │   ├── check-release-notes.mjs # Kiểm tra ghi chú phát hành khớp tag & thay đổi
 │   └── generate-comic-fixtures.mjs  # Sinh fixture truyện tranh cho benchmark
-├── test/                       # 150 tệp test (Node.js test runner) + fixtures, eval, visual, browser
+├── test/                       # 159 tệp test (Node.js test runner) + fixtures, eval, visual, browser
 └── .github/workflows/
     ├── verify.yml              # CI Node 24 build, test C#/Node, benchmark, visual, eval & smoke test trên Linux + Windows + macOS
-    └── release.yml             # CD Node 24 tự động đóng gói (.deb/.rpm/.tar.gz/.exe/.zip/.dmg), ký & notarise macOS, xuất SHA256SUMS.txt + manifest tái lập & phát hành GitHub Release khi gắn tag v*.*.*
+    └── release.yml             # CD Node 24 tự động đóng gói (.deb/.rpm/.tar.gz/.exe/.zip/.dmg), ký gói nhẹ, kiểm chứng nâng cấp bộ cài & gói nhẹ đã ký rồi mới phát hành GitHub Release khi gắn tag v*.*.*
 ```
 
 ---
@@ -562,9 +563,9 @@ npm run eval:agent       # Chấm output AI offline bằng fixture vàng
 ```
 
 - **CI (`.github/workflows/verify.yml`)**: Chạy trên GitHub Actions Node 24 (`ubuntu-latest`, `windows-latest` và `macos-15`), thực thi bộ unit/integration test có worker C#, đo độ phủ (`npm run test:coverage`), chạy harness tự lưu trên Chromium thật (`npm run test:autosave`), bộ đối chứng chất lượng ảnh/OCR (`npm run benchmark -- --output artifacts/benchmark.json`), so khớp baseline giao diện biên tập/thư viện trên Linux (`npm run test:visual`), chấm output AI offline bằng fixture vàng (`npm run eval:agent -- --output artifacts/agent-eval.json`, chạy tuần tự sau bước visual) và kiểm thử luồng Electron đóng gói bằng Playwright (`npm run test:desktop -- --packaged`). Xem [nguồn và cách bổ sung mẫu ảnh](test/fixtures/comic/README.md), [quy trình baseline giao diện](test/visual/README.md) và [fixture đánh giá AI](test/eval/fixtures/README.md).
-- **CD (`.github/workflows/release.yml`)**: Khi đẩy tag `v*.*.*` (hoặc chạy tay qua `workflow_dispatch`), tự động build, smoke-test trên Linux, Windows & macOS, đóng gói `.deb`, `.rpm`, `.tar.gz`, `.exe` (Inno Setup 6), `.zip`, `.app` + `.dmg` (`macos-15` arm64 và `macos-15-intel` x64, ký Hardened Runtime và notarise khi có secrets `MACOS_CODESIGN_IDENTITY`/`APPLE_ID`/`APPLE_APP_SPECIFIC_PASSWORD`/`APPLE_TEAM_ID`), tạo `SHA256SUMS.txt` và xuất bản GitHub Release.
+- **CD (`.github/workflows/release.yml`)**: Khi đẩy tag `v*.*.*` (hoặc chạy tay qua `workflow_dispatch`), tự động build, giữ nguyên smoke-test bản đóng gói trên Linux, Windows & macOS, đóng gói `.deb`, `.rpm`, `.tar.gz`, `.exe` (Inno Setup 6), `.zip`, `.app` + `.dmg`, đối chiếu tái lập Linux, ký `.nxupdate` và lập `SHA256SUMS.txt` ở bước `stage-release`, chạy các cổng nâng cấp từ bản ổn định trước đó lên bản ứng viên (Fedora RPM với người dùng thường trong container sạch, Debian `.deb` + áp dụng/quay lui đúng gói `.nxupdate` đã ký, Windows Setup `.exe`, macOS `.dmg`) kèm bảo toàn dữ liệu dự án mẫu, rồi mới đối chiếu lại `SHA256SUMS.txt` và xuất bản GitHub Release.
 
-150 tệp test trong `test/`:
+159 tệp test trong `test/`:
 - `placement.test.js` & `ocr.test.js`: Chuẩn hóa tọa độ OCR, gom dòng dọc/ngang và quy tắc ghép khung.
 - `io.test.js`: Nhận diện MIME, đọc DOCX/XLSX và gom nhóm thoại.
 - `psd-import.test.js`: Kiểm tra header PSD (chữ ký, 16-bit, CMYK, quá 28 MP), ghép lớp ảnh bằng PSD ghi/đọc thật qua `ag-psd`, ánh xạ lớp chữ sang khung thoại, lớp ẩn, ngắt dòng và đường lui về ảnh gộp.
