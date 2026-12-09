@@ -52,6 +52,22 @@ async function connectRelaunch() {
   return chromium.connectOverCDP(`http://127.0.0.1:${port}`)
 }
 
+// Attach the handler before awaiting the action, so a slow window close cannot turn the timeout
+// into an unhandled rejection that hides which phase actually hung.
+function exited(emitter, description) {
+  return once(emitter, "exit", { signal: AbortSignal.timeout(20000) }).then(
+    ([code]) => code,
+    (error) => { throw new Error("Timed out waiting for " + description, { cause: error }) },
+  )
+}
+
+function closed(connection, description) {
+  return once(connection, "disconnected", { signal: AbortSignal.timeout(20000) }).then(
+    () => undefined,
+    (error) => { throw new Error("Timed out waiting for " + description, { cause: error }) },
+  )
+}
+
 let app
 let child
 let restarted
@@ -99,6 +115,7 @@ try {
   }, nextAsset)
 
   // Start offline, then retry the same dialog through unavailable, unsigned and supported states.
+  console.log("phase: dialog states")
   const fixture = await app.evaluate(() => globalThis.updateSmokeResult)
   await app.evaluate(() => {
     globalThis.updateSmokeResult = { ok: false, currentVersion: globalThis.updateSmokeResult.currentVersion }
@@ -141,6 +158,7 @@ try {
   await page.waitForFunction(() => !document.getElementById("update-light").hidden)
   assert.equal(await page.locator("#update-installers").getAttribute("open"), null)
   assert.equal(await page.locator("#update-light-size").textContent() !== "", true)
+  console.log("phase: download failure retry")
   await app.evaluate(() => { globalThis.updateSmokeDownloadFails = true })
   await page.locator("#update-light").click()
   await page.waitForFunction(() => document.getElementById("update-progress").textContent.includes("Không thể chuẩn bị"))
@@ -174,6 +192,7 @@ try {
   // One click authorizes download, verification, backup and restart. The first backup reference
   // check is corrupted to prove a failed backup keeps the app open and the verified download
   // available for a retry.
+  console.log("phase: project backup retry")
   await app.evaluate(({ app }) => {
     const path = process.getBuiltinModule("path")
     const fs = process.getBuiltinModule("fs")
@@ -205,35 +224,37 @@ try {
     { message: /updateBackupFailed/ })
   assert.equal(manager.state().pending, null)
   await rm(devtools, { force: true })
-  const exit = once(app.process(), "exit", { signal: AbortSignal.timeout(20000) }).catch((error) => {
-    throw new Error("The update did not restart the embedded app", { cause: error })
-  })
+  const exit = exited(app.process(), "the embedded app to restart")
   const invoke = page.locator("#update-reveal").click().catch((error) => {
     if (!/closed|destroyed/i.test(error.message)) throw error
   })
-  const [[exitCode]] = await Promise.all([exit, invoke])
-  assert.equal(exitCode, 0)
+  const [[code]] = await Promise.all([exit, invoke])
+  assert.equal(code, 0)
   app = null
 
+  console.log("phase: apply and relaunch")
   await waitFor(() => manager.state().active === next && manager.state().booting === null, "confirmation by renderer and worker")
   restarted = await connectRelaunch()
   const [updated] = restarted.contexts()[0].pages()
   await updated.getByText("Draft before update", { exact: true }).first().waitFor({ state: "attached" })
   assert.equal(await updated.evaluate(async () => (await window.khungThoaiDesktop.appInfo()).version), next)
   await waitFor(() => manager.state().recovery === null, "acknowledgement after loading the project")
-  const disconnected = once(restarted, "disconnected", { signal: AbortSignal.timeout(20000) })
-  await updated.evaluate(() => { window.khungThoaiDesktop.closeWindow().catch(() => {}) }).catch(() => {})
-  await disconnected
+  const disconnected = closed(restarted, "the updated app to close")
+  await Promise.all([
+    updated.evaluate(() => { window.khungThoaiDesktop.closeWindow().catch(() => {}) }).catch(() => {}),
+    disconnected,
+  ])
   restarted = null
 
   // A verified envelope can still contain an app that fails to start. The actual packaged
   // bootstrap must exit that process, relaunch itself and confirm the preceding worker and UI.
+  console.log("phase: broken core recovery")
   await writeFile(path.join(source, "app.asar"), "Could not load this application archive")
   const brokenAsset = await asset(broken, source)
   await manager.stage(brokenAsset.file, brokenAsset)
   await rm(devtools, { force: true })
   child = spawn(executablePath, [...args, "--remote-debugging-port=0"], { env, detached: true, stdio: "ignore" })
-  assert.equal((await once(child, "exit", { signal: AbortSignal.timeout(20000) }))[0], 1)
+  assert.equal(await exited(child, "the broken core to exit"), 1)
 
   await waitFor(() => {
     const state = manager.state()
@@ -243,12 +264,15 @@ try {
   const [restored] = restarted.contexts()[0].pages()
   assert.equal(await restored.evaluate(async () => (await window.khungThoaiDesktop.appInfo()).version), next)
   assert.equal(await restored.evaluate(async () => (await window.khungThoaiDesktop.updateState()).failedVersion), broken)
-  const restoredExit = once(restarted, "disconnected", { signal: AbortSignal.timeout(20000) })
-  await restored.evaluate(() => { window.khungThoaiDesktop.closeWindow().catch(() => {}) }).catch(() => {})
-  await restoredExit
+  const restoredExit = closed(restarted, "the restored app to close")
+  await Promise.all([
+    restored.evaluate(() => { window.khungThoaiDesktop.closeWindow().catch(() => {}) }).catch(() => {}),
+    restoredExit,
+  ])
   restarted = null
 
   // The selected core must own runtime fixes even when the installed bootstrap has an older manager.
+  console.log("phase: manual rollback")
   app = await _electron.launch({ executablePath, args, env, timeout: 30000 })
   const rollbackPage = await app.firstWindow()
   rollbackPage.on("dialog", (dialog) => dialog.accept())
@@ -274,22 +298,29 @@ try {
   await rollbackPage.locator("#check-update").click()
   await rollbackPage.locator("#update-rollback").waitFor({ state: "visible" })
   await rm(devtools, { force: true })
-  const rollbackExit = once(app.process(), "exit", { signal: AbortSignal.timeout(20000) })
-  await rollbackPage.locator("#update-rollback").click().catch((error) => {
-    if (!/closed|destroyed/i.test(error.message)) throw error
-  })
-  assert.equal((await rollbackExit)[0], 0)
+  const rollbackExit = exited(app.process(), "the rollback restart")
+  await Promise.all([
+    rollbackPage.locator("#update-rollback").click().catch((error) => {
+      if (!/closed|destroyed/i.test(error.message)) throw error
+    }),
+    rollbackExit,
+  ])
+  assert.equal(await rollbackExit, 0)
   app = null
   await waitFor(() => manager.state().active === null && manager.state().recovery === null, "manual rollback and project recovery")
   restarted = await connectRelaunch()
   const [embeddedPage] = restarted.contexts()[0].pages()
   assert.equal(await embeddedPage.evaluate(async () => (await window.khungThoaiDesktop.appInfo()).version), embedded)
   await embeddedPage.getByText("Draft before update", { exact: true }).first().waitFor({ state: "attached" })
-  await embeddedPage.evaluate(() => { window.khungThoaiDesktop.closeWindow().catch(() => {}) }).catch(() => {})
-  await restarted.close()
+  const embeddedExit = closed(restarted, "the rolled-back app to close")
+  await Promise.all([
+    embeddedPage.evaluate(() => { window.khungThoaiDesktop.closeWindow().catch(() => {}) }).catch(() => {}),
+    embeddedExit,
+  ])
   restarted = null
 
   // A clean foreground update after the rollback: no corrupted backup and no intermediate retry.
+  console.log("phase: clean one-click")
   app = await _electron.launch({ executablePath, args, env, timeout: 30000 })
   const cleanPage = await app.firstWindow()
   cleanPage.on("dialog", (dialog) => dialog.accept())
@@ -329,11 +360,14 @@ try {
   await cleanPage.locator("#update-light").waitFor({ state: "visible" })
   assert.match(await cleanPage.locator("#update-light").textContent(), /Cập nhật và khởi động lại/)
   await rm(devtools, { force: true })
-  const cleanExit = once(app.process(), "exit", { signal: AbortSignal.timeout(20000) })
-  await cleanPage.locator("#update-light").click().catch((error) => {
-    if (!/closed|destroyed/i.test(error.message)) throw error
-  })
-  assert.equal((await cleanExit)[0], 0)
+  const cleanExit = exited(app.process(), "the clean one-click restart")
+  await Promise.all([
+    cleanPage.locator("#update-light").click().catch((error) => {
+      if (!/closed|destroyed/i.test(error.message)) throw error
+    }),
+    cleanExit,
+  ])
+  assert.equal(await cleanExit, 0)
   app = null
   await waitFor(() => manager.state().active === next && manager.state().booting === null, "clean one-click confirmation")
   restarted = await connectRelaunch()
@@ -341,8 +375,11 @@ try {
   assert.equal(await cleanPageAfter.evaluate(async () => (await window.khungThoaiDesktop.appInfo()).version), next)
   await cleanPageAfter.getByText("Draft before update", { exact: true }).first().waitFor({ state: "attached" })
   await waitFor(() => manager.state().recovery === null, "clean one-click project recovery")
-  await cleanPageAfter.evaluate(() => { window.khungThoaiDesktop.closeWindow().catch(() => {}) }).catch(() => {})
-  await restarted.close()
+  const cleanPageExit = closed(restarted, "the updated app to close after the clean one-click")
+  await Promise.all([
+    cleanPageAfter.evaluate(() => { window.khungThoaiDesktop.closeWindow().catch(() => {}) }).catch(() => {}),
+    cleanPageExit,
+  ])
   restarted = null
   console.log("PASS: clean one-click, backup retry, recovery and manual rollback from an updated core")
 } finally {
