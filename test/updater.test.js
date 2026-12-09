@@ -28,6 +28,7 @@ import {
 } from "../src/updater.js"
 import { createTranslator } from "../src/i18n.js"
 import { detectWebUpdateTarget } from "../src/updater.js"
+import { hasCoreForOtherElectron } from "../desktop/updater-core.mjs"
 
 const require = createRequire(import.meta.url)
 const desktopUpdater = require("../desktop/updater.cjs")
@@ -572,6 +573,28 @@ test("the update dialog exposes one verified lightweight action and only this de
   assert.equal(updateOptions({ ok: false }, bridge).reason, "checkOffline")
   assert.deepEqual(updateOptions({ ...result, hasUpdate: false }, bridge), { core: null, installers: [], reason: null })
   assert.deepEqual(updateOptions(result), { core: null, installers: [foreign, installer], reason: "coreDesktopOnly" })
+})
+
+test("a core built for another Electron explains why the installer is required", () => {
+  const runtime = { platform: "linux", arch: "x64", electron: "45.5.0" }
+  const core = { name: "Nixio-2.0.0-linux-x64-core-e46.0.0.nxupdate" }
+  const installer = { name: "nixio_2.0.0_amd64.deb" }
+  const result = {
+    ok: true, hasUpdate: true, latestVersion: "2.0.0",
+    release: { assets: [core, installer] },
+    verifiedPackages: [installer.name],
+    coreElectronMismatch: true,
+    detectedTarget: runtime,
+  }
+  const bridge = { stageUpdate() {}, applyUpdate() {} }
+  assert.equal(hasCoreForOtherElectron(result, runtime), true)
+  assert.equal(hasCoreForOtherElectron({
+    ...result,
+    release: { assets: [{ name: "Nixio-2.0.0-linux-x64-core-e45.5.0.nxupdate" }] },
+  }, runtime), false)
+  assert.equal(updateOptions(result, bridge).reason, "coreElectronMismatch")
+  // Even a mismatched core that somehow reached the verified list cannot become the primary action.
+  assert.equal(updateOptions({ ...result, verifiedPackages: [core.name, installer.name] }, bridge).core, null)
 })
 
 test("release ordering preserves large numeric prerelease identifiers", () => {

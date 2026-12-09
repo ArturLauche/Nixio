@@ -113,6 +113,19 @@ export function classifyReleaseAsset(name) {
   return { kind: "installer", platform, arch, packageKind }
 }
 
+// A core package pins the Electron runtime. When the release carries one for this platform and
+// architecture but a different Electron, the dialog should say why the installer is required
+// instead of implying the lightweight path is merely missing.
+export function hasCoreForOtherElectron(result, runtime) {
+  if (!result?.hasUpdate || !runtime?.platform || !runtime?.arch || !runtime?.electron) return false
+  const assets = Array.isArray(result.release?.assets) ? result.release.assets : []
+  return assets.some((asset) => {
+    const info = classifyReleaseAsset(asset?.name)
+    return info.kind === "core" && info.platform === runtime.platform &&
+      info.arch === runtime.arch && info.electron !== runtime.electron
+  })
+}
+
 export function parseLinuxOsRelease(text) {
   if (typeof text !== "string" || !text.trim()) {
     return { distroFamily: "portable", packageKind: "tar.gz" }

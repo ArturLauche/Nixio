@@ -82,9 +82,7 @@ try {
       this.available = [asset]
       this.download = async (_asset, _directory, { progress }) => {
         progress(45)
-        if (globalThis.updateSmokeHoldDownload) {
-          await new Promise((resolve) => { globalThis.updateSmokeFinishDownload = resolve })
-        }
+        progress(100)
         return asset.file
       }
       return stage.call(this, name)
@@ -121,13 +119,13 @@ try {
     globalThis.updateSmokeResult = { ...fixture, coreUpdateSupported: false }
   }, fixture)
   await page.locator("#update-recheck").click()
-  await page.waitForFunction(() => document.getElementById("update-guidance").textContent.includes("chưa hỗ trợ áp dụng"))
+  await page.waitForFunction(() => document.getElementById("update-guidance").textContent.includes("không áp dụng được gói nhẹ"))
   assert.equal(await page.locator("#update-light").isVisible(), false)
   await app.evaluate((_electron, fixture) => {
     globalThis.updateSmokeResult = { ...fixture, verifiedPackages: [fixture.verifiedPackages[1]] }
   }, fixture)
   await page.locator("#update-recheck").click()
-  await page.waitForFunction(() => document.getElementById("update-guidance").textContent.includes("chưa có gói nhẹ tương thích"))
+  await page.waitForFunction(() => document.getElementById("update-guidance").textContent.includes("không có gói nhẹ tương thích"))
   assert.equal(await page.locator("#update-light").isVisible(), false)
   assert.equal(await page.locator("#update-installers").getAttribute("open") !== null, true)
 
@@ -148,25 +146,9 @@ try {
   await page.waitForFunction(() => document.getElementById("update-progress").textContent.includes("Không thể chuẩn bị"))
   assert.equal(await page.locator("#update-light").isEnabled(), true)
   assert.equal(await page.locator("#update-auto-download").isChecked(), false)
-  await page.locator("#update-auto-download").check()
-  await app.evaluate(() => {
-    globalThis.updateSmokeDownloadFails = false
-    globalThis.updateSmokeHoldDownload = true
-  })
-  // Let the next startup check run immediately rather than waiting out the real cooldown.
-  await page.evaluate(() => {
-    const key = "khung-thoai-update-state"
-    const prefs = JSON.parse(localStorage.getItem(key))
-    localStorage.setItem(key, JSON.stringify({ ...prefs, lastCheckedAt: 0 }))
-  })
-  await page.reload()
-  await waitFor(() => app.evaluate(() => Boolean(globalThis.updateSmokeFinishDownload)), "automatic update download")
-  assert.equal(await page.locator("#update-dialog").isVisible(), false)
-  await page.locator("#menu-help-trigger").click()
-  await page.locator("#check-update").click()
-  await page.waitForFunction(() => document.getElementById("update-progress").textContent.includes("45%"))
-  assert.equal(await page.locator("#update-auto-download").isChecked(), true)
-  assert.equal(await page.locator("#update-cancel-download").isVisible(), true)
+  await app.evaluate(() => { globalThis.updateSmokeDownloadFails = false })
+  await page.locator("#update-recheck").click()
+  await page.waitForFunction(() => document.getElementById("update-light-label").dataset.i18n === "update.updateAndRestart")
   await page.locator("#update-close").click()
   assert.equal(await page.locator("#update-dialog").isVisible(), false)
 
@@ -189,16 +171,9 @@ try {
   })
   await page.getByText("Draft before update", { exact: true }).first().waitFor({ state: "attached" })
 
-  await app.evaluate(() => globalThis.updateSmokeFinishDownload())
-  await page.locator("#toast-container").getByText("Đã tải xong bản cập nhật", { exact: true }).waitFor({ state: "visible" })
-  assert.equal(manager.state().pending, null)
-  await page.locator("#menu-help-trigger").click()
-  await page.locator("#check-update").click()
-  await page.locator("#update-reveal").waitFor({ state: "visible" })
-  assert.match(await page.locator("#update-reveal").textContent(), /Cài đặt và khởi động lại/)
-  await assert.rejects(page.evaluate((name) => window.khungThoaiDesktop.applyUpdate(name, null), nextAsset.name),
-    { message: /updateBackupFailed/ })
-  assert.equal(manager.state().pending, null)
+  // One click authorizes download, verification, backup and restart. The first backup reference
+  // check is corrupted to prove a failed backup keeps the app open and the verified download
+  // available for a retry.
   await app.evaluate(({ app }) => {
     const path = process.getBuiltinModule("path")
     const fs = process.getBuiltinModule("fs")
@@ -218,10 +193,17 @@ try {
       return reference.call(this, id)
     }
   })
-  await page.locator("#update-reveal").click()
-  await page.locator("#update-progress").filter({ hasText: "Không xác nhận được bản sao" }).waitFor()
+  await page.locator("#menu-help-trigger").click()
+  await page.locator("#check-update").click()
+  await page.locator("#update-light").waitFor({ state: "visible" })
+  assert.match(await page.locator("#update-light").textContent(), /Cập nhật và khởi động lại/)
+  await page.locator("#update-light").click()
+  await page.waitForFunction(() => document.getElementById("update-reveal").dataset.i18n === "update.retryBackup")
+  assert.match(await page.locator("#update-progress").textContent(), /Không sao lưu được dự án/)
   assert.equal(manager.state().pending, null)
-  assert.equal(await page.locator("#update-reveal").isEnabled(), true)
+  await assert.rejects(page.evaluate((name) => window.khungThoaiDesktop.applyUpdate(name, null), nextAsset.name),
+    { message: /updateBackupFailed/ })
+  assert.equal(manager.state().pending, null)
   await rm(devtools, { force: true })
   const exit = once(app.process(), "exit", { signal: AbortSignal.timeout(20000) }).catch((error) => {
     throw new Error("The update did not restart the embedded app", { cause: error })
@@ -306,7 +288,7 @@ try {
   await embeddedPage.evaluate(() => { window.khungThoaiDesktop.closeWindow().catch(() => {}) }).catch(() => {})
   await restarted.close()
   restarted = null
-  console.log("PASS: update UI, backup integrity, automatic recovery and manual rollback from an updated core")
+  console.log("PASS: one-click update, backup retry, recovery and manual rollback from an updated core")
 } finally {
   await restarted?.close().catch(() => {})
   await app?.close().catch(() => {})

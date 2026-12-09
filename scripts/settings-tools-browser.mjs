@@ -243,20 +243,21 @@ try {
   const updaterPage = await browser.newPage()
   updaterPage.on("pageerror", error => errors.push(error.message))
   await updaterPage.addInitScript(() => {
-    const core = "Nixio-1.4.5-linux-x64-core-e45.5.0.nxupdate"
-    const full = "nixio-1.4.5-1.x86_64.rpm"
-    window.updateTest = { calls: [], coreError: "updateCanceled" }
+    const coreFor = (version) => "Nixio-" + version + "-linux-x64-core-e45.5.0.nxupdate"
+    const fullFor = (version) => "nixio-" + version + "-1.x86_64.rpm"
+    window.updateTest = { calls: [], coreError: "updateCanceled", version: "1.4.5" }
     window.khungThoaiDesktop = {
       async checkUpdate() {
+        const version = window.updateTest.version
         return {
-          ok: true, hasUpdate: true, currentVersion: "1.4.4", latestVersion: "1.4.5",
+          ok: true, hasUpdate: true, currentVersion: "1.4.4", latestVersion: version,
           detectedTarget: { platform: "linux", arch: "x64", packageKind: "rpm" },
-          coreUpdateSupported: true, verifiedPackages: [core, full],
-          release: { assets: [{ name: core, size: 250 }, { name: full, size: 1000 }] },
+          coreUpdateSupported: true, verifiedPackages: [coreFor(version), fullFor(version)],
+          release: { assets: [{ name: coreFor(version), size: 250 }, { name: fullFor(version), size: 1000 }] },
         }
       },
       async stageUpdate(name) {
-        if (name === core && window.updateTest.coreError) throw new Error(window.updateTest.coreError)
+        if (name.includes("-core-") && window.updateTest.coreError) throw new Error(window.updateTest.coreError)
       },
       async revealUpdate(name, backupId) { window.updateTest.calls.push(["reveal", name, backupId]) },
       async applyUpdate() { window.updateTest.calls.push(["apply"]) },
@@ -274,34 +275,83 @@ try {
   const coreButton = updateDialog.locator("#update-light")
   const fullButton = updateDialog.locator("#update-recommended-installer")
   const revealButton = updateDialog.locator("#update-reveal")
+  const openInstallerButton = updateDialog.locator("#update-open-installer")
   const progress = updateDialog.locator("#update-progress")
   await coreButton.click()
   assert.equal(await fullButton.isVisible(), false, "cancellation does not switch to the full installer")
+  assert.match(await progress.innerText(), /Đã hủy tải/)
   await updaterPage.evaluate(() => { window.updateTest.coreError = "updateDownloadFailed" })
   await coreButton.click()
-  await fullButton.waitFor()
-  assert.match(await coreButton.innerText(), /Thử tải lại/)
+  await updaterPage.waitForFunction(() => document.getElementById("update-light-label").dataset.i18n === "update.retryUpdate")
+  assert.match(await coreButton.innerText(), /Thử lại cập nhật/)
   assert.equal(await updateDialog.locator("#update-installers").evaluate(el => el.open), true)
-  await fullButton.click()
+  await updateDialog.locator("#update-assets button").click()
   await revealButton.waitFor()
+  assert.equal(await revealButton.getAttribute("data-i18n"), "update.backupAndOpen")
   await revealButton.click()
-  await updaterPage.waitForFunction(() => document.getElementById("update-reveal").dataset.i18n === "update.openInstallerFolder")
+  await updaterPage.waitForFunction(() => document.getElementById("update-open-installer").hidden === false)
   assert.match(await progress.innerText(), /Không sao lưu được dự án/)
-  await revealButton.click()
+  assert.equal(await revealButton.getAttribute("data-i18n"), "update.retryBackup")
+  await openInstallerButton.click()
+  await updaterPage.waitForFunction(() => document.getElementById("update-reveal").dataset.i18n === "update.openInstallerFolder")
   assert.match(await progress.innerText(), /chưa sao lưu dự án/)
   assert.deepEqual(await updaterPage.evaluate(() => window.updateTest.calls), [["reveal", "nixio-1.4.5-1.x86_64.rpm", null]])
 
-  await updaterPage.evaluate(() => { window.updateTest.coreError = null })
+  await updaterPage.evaluate(() => { window.updateTest.coreError = null; window.updateTest.version = "1.4.6" })
+  await updateDialog.locator("#update-recheck").click()
+  await updaterPage.waitForFunction(() => document.getElementById("update-light-label").dataset.i18n === "update.updateAndRestart")
   await coreButton.click()
-  await updaterPage.waitForFunction(() => document.getElementById("update-reveal").dataset.i18n === "update.backupAndRestart")
+  await updaterPage.waitForFunction(() => document.getElementById("update-reveal").dataset.i18n === "update.retryBackup")
+  assert.match(await progress.innerText(), /Không sao lưu được dự án/)
   await revealButton.click()
-  assert.match(await progress.innerText(), /Không xác nhận được bản sao/)
-  assert.equal(await revealButton.getAttribute("data-i18n"), "update.backupAndRestart")
+  await updaterPage.waitForFunction(() => document.getElementById("update-reveal").dataset.i18n === "update.retryBackup")
+  assert.match(await progress.innerText(), /Không sao lưu được dự án/)
   await updateDialog.locator("#update-rollback").click()
-  assert.match(await progress.innerText(), /Không xác nhận được bản sao/)
+  assert.match(await progress.innerText(), /Không sao lưu được dự án/)
   assert.equal(await updaterPage.evaluate(() => window.updateTest.calls.length), 1, "core apply and rollback both require backups")
+
+  // The same dialog at 320px with Japanese copy: the version, primary action and focus must all
+  // survive the longest shipped strings without horizontal overflow.
+  const narrow = await browser.newPage({ viewport: { width: 320, height: 720 } })
+  narrow.on("pageerror", error => errors.push(error.message))
+  await narrow.addInitScript(() => {
+    try { localStorage.setItem("khung-thoai-locale", "ja") } catch {}
+    const core = "Nixio-1.4.5-linux-x64-core-e45.5.0.nxupdate"
+    window.khungThoaiDesktop = {
+      async checkUpdate() {
+        return {
+          ok: true, hasUpdate: true, currentVersion: "1.4.4", latestVersion: "1.4.5",
+          detectedTarget: { platform: "linux", arch: "x64", packageKind: "rpm" },
+          coreUpdateSupported: true, verifiedPackages: [core],
+          release: { assets: [{ name: core, size: 250 }] },
+        }
+      },
+      async stageUpdate() {},
+      async applyUpdate() {},
+      async revealUpdate() {},
+      async rollbackUpdate() {},
+      async updateReady() { return null },
+      async updateState() { return { canRollback: false } },
+    }
+  })
+  await narrow.goto(base)
+  await narrow.locator("#open-settings").click()
+  await narrow.locator("#settings-tab-about").click()
+  await narrow.locator('#settings-dialog [data-proxy="check-update"]').click()
+  const narrowDialog = narrow.locator("#update-dialog[open]")
+  await narrowDialog.waitFor()
+  assert.equal(await narrow.locator("#update-dialog-title").innerText(), "Nixio 1.4.5 が利用可能です")
+  assert.ok(await narrowDialog.evaluate(el => el.getBoundingClientRect().width <= innerWidth && el.scrollWidth <= el.clientWidth),
+    "update dialog overflows a 320px viewport")
+  assert.ok(await narrow.locator(".update-recommendation").evaluate(el => el.scrollWidth <= el.clientWidth),
+    "update actions overflow a 320px viewport")
+  assert.equal(await narrow.locator("#update-light").isVisible(), true)
+  assert.equal(await narrow.evaluate(() => document.activeElement?.id), "update-light")
+  await narrow.close()
+
   assert.deepEqual(errors, [])
-  console.log("Update download fallback, reveal-only warning and core backup requirements passed.")
+  console.log("Update one-click fallback, retry labels and core backup requirements passed.")
+  console.log("Update dialog fits 320px with Japanese copy and focuses the primary action.")
 } finally {
   await browser?.close()
   server.kill("SIGTERM")

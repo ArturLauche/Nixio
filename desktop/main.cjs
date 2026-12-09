@@ -10,6 +10,7 @@ const { CheckThrottle } = require("./update-throttle.cjs")
 const { CoreUpdate, acknowledgeRecovery } = require("./core-update.cjs")
 const { UpdateDownload, detectDesktopTarget } = require("./update-download.cjs")
 const { coreAssetName } = require("./core-package.cjs")
+const { hasCoreForOtherElectron } = require("./updater-core.mjs")
 const { version } = require("../package.json")
 const { CredentialStore } = require("./credential-store.cjs")
 const { CREDENTIAL_CHANNELS, CredentialService, sanitizeCredentialError, trustedChannel } = require("./credential-ipc.cjs")
@@ -256,6 +257,7 @@ function startApplication() {
       // The release carries a core package for this runtime that did not survive verification.
       coreUnverified: Boolean(wanted && !verifiedPackages.includes(wanted) &&
         result.release?.assets?.some((asset) => asset.name === wanted)),
+      coreElectronMismatch: hasCoreForOtherElectron(result, boot.manager?.runtime),
     }
   })
   handle("khung-thoai:update-state", () => {

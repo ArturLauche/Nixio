@@ -15,6 +15,7 @@ import {
   writeUpdatePrefs,
 } from "../updater.js"
 import { formatDate, msg } from "../i18n.js"
+import { announce } from "../live-region.js"
 
 export function setupUpdates({
   byId, i18n, notifications, projects, status, updateDesktop = globalThis.window?.khungThoaiDesktop,
@@ -28,12 +29,19 @@ export function setupUpdates({
   let stagedUpdate = null
   let coreDownloadFailed = false
   let installerBackupFailed = false
+  let installerBackupDone = false
+  let backupFailed = false
+  let applyFailed = false
+  let updateIntent = false
   let checkingUpdate = false
   let showCheckResult = false
-  let progressMessage = null
+  let progressState = null
   let autoDownloadCore = readUpdatePrefs().autoDownloadCore
   const updateProgress = byId("update-progress")
+  const updateProgressBar = byId("update-progress-bar")
+  const updateProgressText = byId("update-progress-text")
   const updateReveal = byId("update-reveal")
+  const updateOpenInstaller = byId("update-open-installer")
   const updateCancel = byId("update-cancel-download")
   const updateRollback = byId("update-rollback")
   const updateLight = byId("update-light")
@@ -47,19 +55,27 @@ export function setupUpdates({
   const autoDownload = byId("update-auto-download")
   let copyCommandTimer = null
   let lastInstallCommand = ""
+  let lastPrimary = null
   let coreUpdateState = null
   const updateErrorKeys = new Set([
     "updateUnavailable", "updateCanceled", "updateIntegrityFailed", "updateBackupFailed", "updateApplyFailed", "updateBusy",
   ])
 
-  function showUpdateProgress(key, params) {
-    progressMessage = key ? msg("update." + key, params) : null
+  function showUpdateProgress(key, params = null, { value = null } = {}) {
+    progressState = key ? { key, params, value } : null
     renderProgress()
   }
 
   function renderProgress() {
-    updateProgress.hidden = !progressMessage
-    updateProgress.textContent = progressMessage ? t(progressMessage.key, progressMessage.params) : ""
+    updateProgress.hidden = !progressState
+    if (!progressState) {
+      updateProgressText.textContent = ""
+      updateProgressBar.removeAttribute("value")
+      return
+    }
+    updateProgressText.textContent = t(progressState.key, progressState.params)
+    if (progressState.value === null) updateProgressBar.removeAttribute("value")
+    else updateProgressBar.value = progressState.value
   }
 
   function appendInlineSpans(parent, spans) {
@@ -160,7 +176,9 @@ export function setupUpdates({
     const nameSpan = document.createElement("span")
     nameSpan.className = "update-asset-name"
     const canVerify = updateDesktop?.stageUpdate && verified.has(asset.name)
-    nameSpan.textContent = canVerify ? t("update.downloadVerified", { name: asset.name }) : "↓ " + asset.name
+    nameSpan.textContent = canVerify
+      ? t("update.downloadVerified", { name: asset.name })
+      : t("update.downloadDirect", { name: asset.name })
     const metaRow = document.createElement("span")
     metaRow.className = "update-asset-meta muted"
     const kindLabel = describeReleaseAsset(asset, t)
@@ -187,32 +205,68 @@ export function setupUpdates({
     return btn
   }
 
+  function visiblePrimary() {
+    for (const button of [updateLight, updateRecommendedInstaller, updateReveal]) {
+      if (!button.hidden) return button
+    }
+    return null
+  }
+
   function syncUpdateDialog() {
     const busy = updatePhase !== null || checkingUpdate
     const downloading = updatePhase === "download"
-    for (const button of byId("update-assets").querySelectorAll("button")) button.disabled = busy
-    for (const button of byId("update-other-assets").querySelectorAll("button")) button.disabled = busy
+    const finishing = updatePhase === "verify" || updatePhase === "backup"
     const rec = recommendUpdate(activeUpdateResult, { desktopBridge: updateDesktop })
-    updateLight.hidden = !rec.core || isCoreAsset(stagedUpdate) || downloading
+    const stagedCore = isCoreAsset(stagedUpdate)
+    const stagedInstaller = Boolean(stagedUpdate) && !stagedCore
+    const showLight = Boolean(rec.core) && !stagedUpdate && !downloading && !finishing
+    const showInstaller = !rec.core && Boolean(rec.recommendedInstaller) && !stagedUpdate && !downloading && !finishing
+    const showReveal = Boolean(stagedUpdate) && !downloading && !finishing
+    const previousPrimary = lastPrimary
+
+    updateLight.hidden = !showLight
     updateLight.disabled = busy
-    const lightKey = coreDownloadFailed ? "update.retryCore" : "update.downloadCore"
+    const lightKey = coreDownloadFailed ? "update.retryUpdate" : "update.updateAndRestart"
     updateLightLabel.dataset.i18n = lightKey
     updateLightLabel.textContent = t(lightKey)
-    updateRecommendedInstaller.hidden = downloading || Boolean(stagedUpdate) ||
-      (Boolean(rec.core) && !coreDownloadFailed) || !rec.recommendedInstaller
+
+    updateRecommendedInstaller.hidden = !showInstaller
     updateRecommendedInstaller.disabled = busy
-    updateRecheck.disabled = busy
-    updateReveal.hidden = !stagedUpdate
+    const verified = new Set(activeUpdateResult?.verifiedPackages ?? [])
+    const canVerifyRecommended = Boolean(updateDesktop?.stageUpdate && rec.recommendedInstaller &&
+      verified.has(rec.recommendedInstaller.name))
+    byId("update-recommended-label").textContent = rec.recommendedInstaller
+      ? t(canVerifyRecommended ? "update.downloadRecommended" : "update.downloadDirect", { name: rec.recommendedInstaller.name })
+      : ""
+
+    updateReveal.hidden = !showReveal
     updateReveal.disabled = busy
-    const handoffKey = isCoreAsset(stagedUpdate) ? "update.backupAndRestart" :
-      installerBackupFailed ? "update.openInstallerFolder" : "update.backupAndOpen"
-    updateReveal.dataset.i18n = handoffKey
-    updateReveal.textContent = t(handoffKey)
+    let handoffKey = ""
+    if (stagedCore) {
+      handoffKey = backupFailed ? "update.retryBackup" : applyFailed ? "update.retryUpdate" : "update.restartToUpdate"
+    } else if (stagedInstaller) {
+      handoffKey = installerBackupFailed ? "update.retryBackup" :
+        installerBackupDone ? "update.openInstallerFolder" : "update.backupAndOpen"
+    }
+    if (handoffKey) {
+      updateReveal.dataset.i18n = handoffKey
+      updateReveal.textContent = t(handoffKey)
+    }
+
+    updateOpenInstaller.hidden = !(stagedInstaller && installerBackupFailed)
+    updateOpenInstaller.disabled = busy
+    updateRecheck.disabled = busy
     updateRollback.hidden = !coreUpdateState?.canRollback
     updateRollback.disabled = busy
     updateCancel.hidden = !downloading
-    if (!downloading) updateCancel.disabled = false
-    const installCmd = stagedUpdate && !isCoreAsset(stagedUpdate) ? installCommandForAsset(stagedUpdate) : ""
+    updateCancel.disabled = false
+    updateClose.disabled = finishing
+    const closeKey = downloading ? "update.continueInBackground" : "dialog.close"
+    updateClose.dataset.i18n = closeKey
+    updateClose.textContent = t(closeKey)
+    byId("update-dismiss-version").disabled = busy
+
+    const installCmd = stagedUpdate && !stagedCore ? installCommandForAsset(stagedUpdate) : ""
     if (updateInstallCommandBox && updateInstallCommand && updateCopyCommand) {
       updateInstallCommandBox.hidden = !installCmd
       updateInstallCommand.textContent = installCmd
@@ -224,57 +278,131 @@ export function setupUpdates({
         updateCopyCommand.textContent = t("update.copyCommand")
       }
     }
-    byId("update-dismiss-version").disabled = busy
-    updateClose.disabled = updatePhase === "backup"
-    const closeKey = downloading ? "update.continueInBackground" : "dialog.close"
-    updateClose.dataset.i18n = closeKey
-    updateClose.textContent = t(closeKey)
     byId("update-recommendation").hidden = byId("update-target-row").hidden &&
       byId("update-guidance").hidden && updateLight.hidden && updateRecommendedInstaller.hidden &&
-      updateReveal.hidden && !downloading && !progressMessage
+      updateReveal.hidden && !downloading && !progressState
+
+    const primary = visiblePrimary()
+    lastPrimary = primary
+    const focused = globalThis.document?.activeElement ?? null
+    const body = globalThis.document?.body ?? null
+    if (primary && primary !== previousPrimary &&
+        (focused === previousPrimary || focused === updateDialog || focused === body || !focused ||
+          focused?.hidden || focused?.disabled)) {
+      primary.focus()
+    } else if (!primary && (focused === previousPrimary || focused?.hidden || focused?.disabled)) {
+      if (!updateCancel.hidden && !updateCancel.disabled) updateCancel.focus()
+      else updateDialog.focus()
+    }
   }
 
   function showUpdateError(error) {
-    showUpdateProgress(updateErrorKeys.has(error?.message) ? error.message : "updateDownloadFailed")
+    const key = updateErrorKeys.has(error?.message) ? error.message : "updateDownloadFailed"
+    showUpdateProgress("update." + key)
+    announce(t("update." + key), { assertive: true })
+    return key
   }
 
-  async function stageUpdatePackage(name) {
+  function notifyUpdate(title, message, kind = "update", params = {}, action = null) {
+    notify({
+      kind,
+      title: t(title, params),
+      message: t(message, params),
+      key: "app-update",
+      actions: [action ?? { label: t("update.view"), primary: true, onClick: openUpdateDialog }],
+    })
+  }
+
+  function notifyReady(name) {
+    const version = activeUpdateResult?.latestVersion || ""
+    if (isCoreAsset(name)) {
+      notifyUpdate("update.readyTitle", "update.readyToRestartMessage", "update", { version }, {
+        label: t("update.restartToUpdate"),
+        primary: true,
+        onClick: () => {
+          openUpdateDialog()
+          finishUpdate("apply")
+        },
+      })
+    } else {
+      notifyUpdate("update.installerDownloadedTitle", "update.readyInstallerMessage", "update", { version })
+    }
+  }
+
+  async function stageUpdatePackage(name, { restart = false } = {}) {
     if (updatePhase || checkingUpdate) return
-    stagedUpdate = null
+    updateIntent = restart
+    backupFailed = false
+    applyFailed = false
     installerBackupFailed = false
+    installerBackupDone = false
+    stagedUpdate = null
     updatePhase = "download"
-    showUpdateProgress("downloadProgress", { percent: 0 })
+    showUpdateProgress("update.downloadProgress", { percent: 0 }, { value: 0 })
+    announce(t("update.downloading"))
     syncUpdateDialog()
-    if (updateDialog.open) updateClose.focus()
+    let shouldApply = false
     try {
       await updateDesktop.stageUpdate(name)
       stagedUpdate = name
       if (isCoreAsset(name)) coreDownloadFailed = false
-      const readyMessage = isCoreAsset(name) ? "verifiedCore" : "verified"
-      showUpdateProgress(readyMessage)
-      if (!updateDialog.open) notifyUpdate("update.readyTitle", "update." + readyMessage)
+      shouldApply = restart && updateIntent && updateDialog.open
+      if (!shouldApply) {
+        const readyKey = isCoreAsset(name) ? "update.readyToRestart" : "update.readyInstaller"
+        showUpdateProgress(readyKey)
+        announce(t(readyKey))
+        if (!updateDialog.open) notifyReady(name)
+      }
     } catch (error) {
       const canceled = error?.message === "updateCanceled"
+      updateIntent = false
       if (isCoreAsset(name) && !canceled) {
         coreDownloadFailed = true
-        const installers = byId("update-installers")
-        if (!installers.hidden) installers.open = true
+        byId("update-installers").open = true
       }
-      showUpdateError(error)
-      if (!canceled && !updateDialog.open) notifyUpdate("update.downloadFailedTitle", progressMessage.key, "warning")
+      if (canceled) {
+        showUpdateProgress("update.updateCanceled")
+        announce(t("update.updateCanceled"))
+      } else {
+        const errorKey = showUpdateError(error)
+        if (!updateDialog.open) notifyUpdate("update.downloadFailedTitle", "update." + errorKey, "warning")
+      }
     } finally {
+      if (!shouldApply) updatePhase = null
+      syncUpdateDialog()
+    }
+    if (shouldApply && updateIntent) {
+      updatePhase = null
+      await finishUpdate("apply")
+    } else if (updatePhase !== null) {
       updatePhase = null
       syncUpdateDialog()
     }
   }
 
   updateDesktop?.onUpdateProgress?.((percent) => {
-    if (updatePhase === "download") showUpdateProgress("downloadProgress", { percent })
+    if (updatePhase !== "download" && updatePhase !== "verify") return
+    const value = Math.max(0, Math.min(100, Number(percent) || 0))
+    if (value >= 100) {
+      if (updatePhase === "download") {
+        updatePhase = "verify"
+        showUpdateProgress("update.verifying")
+        announce(t("update.verifying"))
+        syncUpdateDialog()
+      }
+      return
+    }
+    showUpdateProgress("update.downloadProgress", { percent: value }, { value })
   })
-  updateLight.onclick = () => {
+
+  function startCompatibleUpdate() {
     const { core } = recommendUpdate(activeUpdateResult, { desktopBridge: updateDesktop })
-    if (core) return stageUpdatePackage(core.name)
+    if (!core) return
+    if (isCoreAsset(stagedUpdate)) return finishUpdate("apply")
+    return stageUpdatePackage(core.name, { restart: true })
   }
+
+  updateLight.onclick = () => startCompatibleUpdate()
   updateRecommendedInstaller.onclick = () => {
     const rec = recommendUpdate(activeUpdateResult, { desktopBridge: updateDesktop })
     const asset = rec.recommendedInstaller
@@ -285,6 +413,8 @@ export function setupUpdates({
   }
   updateRecheck.onclick = () => runUpdateCheck({ force: true })
   updateCancel.onclick = async () => {
+    if (updatePhase !== "download") return
+    updateIntent = false
     updateCancel.disabled = true
     try {
       await updateDesktop.cancelUpdate()
@@ -315,45 +445,84 @@ export function setupUpdates({
       } catch {}
     }
   }
-  updateDialog.addEventListener("cancel", (event) => { if (updatePhase === "backup") event.preventDefault() })
+  updateDialog.addEventListener("cancel", (event) => {
+    if (updatePhase === "verify" || updatePhase === "backup") {
+      event.preventDefault()
+      return
+    }
+    if (updatePhase === "download") updateIntent = false
+  })
+  updateDialog.addEventListener("close", () => {
+    if (updatePhase === "download") updateIntent = false
+  })
+
   async function finishUpdate(action) {
     if (updatePhase || checkingUpdate) return
-    const revealsInstaller = action === "reveal"
-    const revealOnly = revealsInstaller && installerBackupFailed
+    const revealsInstaller = action === "reveal" || action === "reveal-only"
+    const revealOnly = action === "reveal-only"
+    const coreApply = action === "apply"
+    if (action !== "rollback" && !stagedUpdate) return
+    if (coreApply && !isCoreAsset(stagedUpdate)) return
+    if (revealsInstaller && isCoreAsset(stagedUpdate)) return
     let backupId
     updatePhase = "backup"
-    if (!revealOnly) showUpdateProgress("backingUp")
+    backupFailed = false
+    applyFailed = false
+    if (!revealOnly) {
+      showUpdateProgress("update.backingUp")
+      announce(t("update.backingUp"))
+    }
     syncUpdateDialog()
     try {
       backupId = revealOnly ? null : await projects.createUpdateBackup()
       if (revealsInstaller) {
         await updateDesktop.revealUpdate(stagedUpdate, backupId)
-        showUpdateProgress(revealOnly ? "folderOpenedWithoutBackup" : "folderOpened")
-      } else {
-        showUpdateProgress("restarting")
-        if (action === "apply") await updateDesktop.applyUpdate(stagedUpdate, backupId)
-        else await updateDesktop.rollbackUpdate(backupId)
+        showUpdateProgress(revealOnly ? "update.folderOpenedWithoutBackup" : "update.folderOpened")
+        installerBackupFailed = false
+        installerBackupDone = true
+      } else if (coreApply) {
+        showUpdateProgress("update.restarting")
+        announce(t("update.restarting"))
+        await updateDesktop.applyUpdate(stagedUpdate, backupId)
+        // The handoff owns the update now. Desktop quits before resolving; a bridge that resolves
+        // must not leave a second "restart" action behind.
+        stagedUpdate = null
+      } else if (action === "rollback") {
+        await updateDesktop.rollbackUpdate(backupId)
       }
     } catch (error) {
       if (["updateUnavailable", "updateIntegrityFailed"].includes(error?.message)) {
         stagedUpdate = null
         installerBackupFailed = false
+        installerBackupDone = false
+        backupFailed = false
+        applyFailed = false
+        updateIntent = false
         showUpdateError(error)
       } else if (revealsInstaller && !revealOnly && error?.message !== "updateBusy" &&
         (!backupId || error?.message === "updateBackupFailed")) {
         installerBackupFailed = true
-        showUpdateProgress("installerBackupUnavailable")
+        showUpdateProgress("update.installerBackupUnavailable")
+        announce(t("update.installerBackupUnavailable"), { assertive: true })
       } else {
+        if (coreApply && error?.message === "updateBackupFailed") backupFailed = true
+        else if (coreApply && error?.message === "updateApplyFailed") applyFailed = true
         showUpdateError(error)
       }
     } finally {
       updatePhase = null
+      if (!stagedUpdate) updateIntent = false
       syncUpdateDialog()
     }
   }
 
   updateReveal.onclick = () => {
-    if (stagedUpdate) return finishUpdate(isCoreAsset(stagedUpdate) ? "apply" : "reveal")
+    if (!stagedUpdate) return
+    if (isCoreAsset(stagedUpdate)) return finishUpdate("apply")
+    return finishUpdate(installerBackupDone ? "reveal-only" : "reveal")
+  }
+  updateOpenInstaller.onclick = () => {
+    if (stagedUpdate && !isCoreAsset(stagedUpdate)) return finishUpdate("reveal-only")
   }
   updateRollback.onclick = () => finishUpdate("rollback")
 
@@ -370,8 +539,9 @@ export function setupUpdates({
       ? " · " + t("update.dialog.released", { date: formatDate(i18n.locale, release.publishedAt) })
       : ""
     byId("update-version-row").textContent = result.hasUpdate
-      ? t("update.dialog.versions", { current: result.currentVersion, latest: result.latestVersion, released: dateText })
+      ? t("update.dialog.youAreOn", { current: result.currentVersion })
       : t(result.ok ? "update.dialog.current" : "update.dialog.currentOnly", { current: result.currentVersion, released: dateText })
+    byId("update-notes-date").textContent = result.hasUpdate ? dateText : ""
     byId("update-release-notes").hidden = !result.hasUpdate
     renderUpdateNotes(byId("update-notes"), release.notes, t("update.dialog.notesHint"))
 
@@ -380,7 +550,7 @@ export function setupUpdates({
     const targetBadge = byId("update-target-badge")
     const targetLabel = byId("update-target-label")
     const targetText = describeUpdateTarget(rec.target, t)
-    targetRow.hidden = !result.hasUpdate || !targetText
+    targetRow.hidden = !result.hasUpdate || !targetText || Boolean(rec.core && !coreDownloadFailed)
     if (!targetRow.hidden) {
       const badgeKey = rec.recommendedKind ? "update.recommendedBadge" : "update.detectedBadge"
       targetBadge.dataset.i18n = badgeKey
@@ -390,8 +560,17 @@ export function setupUpdates({
 
     const guidance = byId("update-guidance")
     const guidanceParts = []
-    if (rec.reason) guidanceParts.push(t("update." + rec.reason, { version: result.latestVersion }))
+    if (rec.reason && rec.reason !== "lightweightHint") {
+      guidanceParts.push(t("update." + rec.reason, { version: result.latestVersion }))
+    }
+    if (result.hasUpdate && rec.core && coreDownloadFailed) guidanceParts.push(t("update.coreDownloadFailed"))
     if (result.hasUpdate && rec.target?.rosetta) guidanceParts.push(t("update.rosettaHint"))
+    if (result.hasUpdate && !rec.core && rec.recommendedInstaller && updateDesktop?.stageUpdate) {
+      guidanceParts.push(t("update.installerHint"))
+    }
+    if (result.hasUpdate && !rec.core && !rec.recommendedInstaller && rec.matchingInstallers.length) {
+      guidanceParts.push(t("update.chooseInstaller"))
+    }
     if (result.hasUpdate && !rec.core && !rec.matchingInstallers.length && rec.otherInstallers.length) {
       guidanceParts.push(t("update.noMatchingInstaller"))
     }
@@ -399,29 +578,24 @@ export function setupUpdates({
     guidance.textContent = guidanceParts.join(" ")
 
     byId("update-light-size").textContent = rec.core ? formatBytes(rec.core.size) : ""
-    const verified = new Set(result.verifiedPackages ?? [])
-    if (rec.recommendedInstaller) {
-      const canVerifyRec = updateDesktop?.stageUpdate && verified.has(rec.recommendedInstaller.name)
-      byId("update-recommended-label").textContent = t(
-        canVerifyRec ? "update.downloadRecommended" : "update.downloadDirect",
-        { name: rec.recommendedInstaller.name },
-      )
-      byId("update-recommended-size").textContent = formatBytes(rec.recommendedInstaller.size)
-    } else {
-      byId("update-recommended-label").textContent = ""
-      byId("update-recommended-size").textContent = ""
-    }
+    byId("update-recommended-size").textContent = rec.recommendedInstaller
+      ? formatBytes(rec.recommendedInstaller.size)
+      : ""
 
+    const primaryInstaller = rec.recommendedKind === "installer" ? rec.recommendedInstaller : null
+    const matchingInstallers = primaryInstaller
+      ? rec.matchingInstallers.filter((asset) => asset.name !== primaryInstaller.name)
+      : rec.matchingInstallers
     const assetsEl = byId("update-assets")
     const otherInstallersEl = byId("update-other-installers")
     const otherAssetsEl = byId("update-other-assets")
     const recommendedName = rec.recommendedInstaller?.name || ""
-    assetsEl.hidden = !result.hasUpdate || !rec.matchingInstallers.length
+    assetsEl.hidden = !result.hasUpdate || !matchingInstallers.length
     otherInstallersEl.hidden = !result.hasUpdate || !rec.otherInstallers.length
     const installers = byId("update-installers")
     installers.hidden = !result.hasUpdate || (assetsEl.hidden && otherInstallersEl.hidden)
     const summaryEl = byId("update-installers-summary")
-    const summaryKey = rec.matchingInstallers.length && rec.otherInstallers.length
+    const summaryKey = matchingInstallers.length && rec.otherInstallers.length
       ? "update.matchingInstallers"
       : "update.fullInstallers"
     summaryEl.dataset.i18n = summaryKey
@@ -429,14 +603,14 @@ export function setupUpdates({
 
     if (!assetsEl.hidden) {
       assetsEl.replaceChildren(
-        ...rec.matchingInstallers.map((asset) => renderInstallerButton(asset, { verified, recommendedName })),
+        ...matchingInstallers.map((asset) => renderInstallerButton(asset, { verified: new Set(result.verifiedPackages ?? []), recommendedName })),
       )
     } else {
       assetsEl.replaceChildren()
     }
     if (!otherInstallersEl.hidden) {
       otherAssetsEl.replaceChildren(
-        ...rec.otherInstallers.map((asset) => renderInstallerButton(asset, { verified, recommendedName: "" })),
+        ...rec.otherInstallers.map((asset) => renderInstallerButton(asset, { verified: new Set(result.verifiedPackages ?? []), recommendedName: "" })),
       )
     } else {
       otherAssetsEl.replaceChildren()
@@ -448,7 +622,7 @@ export function setupUpdates({
 
   function setUpdateResult(result) {
     if (stagedUpdate && !result.ok) {
-      showUpdateProgress("checkOffline")
+      showUpdateProgress("update.checkOffline")
       return
     }
     const previousAsset = activeUpdateResult?.release?.assets?.find(({ name }) => name === stagedUpdate)
@@ -457,11 +631,24 @@ export function setupUpdates({
         previousAsset?.digest !== currentAsset?.digest) {
       stagedUpdate = null
       installerBackupFailed = false
+      installerBackupDone = false
+      backupFailed = false
+      applyFailed = false
+      updateIntent = false
     }
-    if (activeUpdateResult?.latestVersion !== result.latestVersion) coreDownloadFailed = false
+    // A fresh successful check starts from a clean retry state: the previous download attempt is
+    // no longer the action the primary button should describe.
+    if (result.ok && result.hasUpdate) coreDownloadFailed = false
+    if (activeUpdateResult?.latestVersion !== result.latestVersion) {
+      backupFailed = false
+      applyFailed = false
+    }
     activeUpdateResult = result
-    showUpdateProgress(stagedUpdate ? (isCoreAsset(stagedUpdate) ? "verifiedCore" :
-      installerBackupFailed ? "installerBackupUnavailable" : "verified") : null)
+    if (stagedUpdate) {
+      showUpdateProgress(isCoreAsset(stagedUpdate) ? "update.readyToRestart" : "update.readyInstaller")
+    } else {
+      showUpdateProgress(null)
+    }
     renderUpdateDialog()
     const rec = recommendUpdate(result, { desktopBridge: updateDesktop })
     const installers = byId("update-installers")
@@ -472,17 +659,12 @@ export function setupUpdates({
 
   function openUpdateDialog() {
     if (!activeUpdateResult) return
-    if (!updateDialog.open) updateDialog.showModal()
-  }
-
-  function notifyUpdate(title, message, kind = "update", params = {}) {
-    notify({
-      kind,
-      title: t(title, params),
-      message: t(message, params),
-      key: "app-update",
-      actions: [{ label: t("update.view"), primary: true, onClick: openUpdateDialog }],
-    })
+    if (!updateDialog.open) {
+      updateDialog.showModal()
+      const primary = visiblePrimary()
+      if (primary) primary.focus()
+      else updateClose.focus()
+    }
   }
 
   byId("update-open-release").onclick = () => {
@@ -490,13 +672,18 @@ export function setupUpdates({
     openExternalUrl(url).catch(() => {})
   }
   byId("update-dismiss-version").onclick = () => {
+    updateIntent = false
     if (activeUpdateResult?.latestVersion) {
       dismissUpdateVersion(activeUpdateResult.latestVersion)
       status(msg("status.update.dismissedFor", { version: activeUpdateResult.latestVersion }))
     }
     updateDialog.close()
   }
-  updateClose.onclick = () => updateDialog.close()
+  updateClose.onclick = () => {
+    if (updatePhase === "verify" || updatePhase === "backup") return
+    if (updatePhase === "download") updateIntent = false
+    updateDialog.close()
+  }
 
   async function runUpdateCheck({ force = false } = {}) {
     if (updatePhase) {
@@ -507,8 +694,8 @@ export function setupUpdates({
       showCheckResult = true
       status(msg("status.update.checking"))
       if (updateDialog.open) {
-        progressMessage = msg("status.update.checking")
-        renderProgress()
+        showUpdateProgress("status.update.checking")
+        announce(t("status.update.checking"))
       }
     }
     if (checkingUpdate) return
@@ -537,11 +724,25 @@ export function setupUpdates({
       return
     }
     if (!result.hasUpdate) return
-    const { core } = recommendUpdate(result, { desktopBridge: updateDesktop })
-    if (autoDownloadCore && core && !stagedUpdate) return stageUpdatePackage(core.name)
-    notifyUpdate("notify.update.available.title", "notify.update.available.message", "update", {
-      version: result.latestVersion, current: result.currentVersion,
-    })
+    const rec = recommendUpdate(result, { desktopBridge: updateDesktop })
+    if (autoDownloadCore && rec.core && !stagedUpdate) return stageUpdatePackage(rec.core.name)
+    if (stagedUpdate) return
+    if (rec.core) {
+      notifyUpdate("notify.update.available.title", "notify.update.desktop.message", "update", {
+        version: result.latestVersion, current: result.currentVersion,
+      }, {
+        label: t("update.updateAndRestart"),
+        primary: true,
+        onClick: () => {
+          openUpdateDialog()
+          startCompatibleUpdate()
+        },
+      })
+    } else {
+      notifyUpdate("notify.update.available.title", "notify.update.installer.message", "update", {
+        version: result.latestVersion, current: result.currentVersion,
+      })
+    }
   }
 
   byId("check-update").onclick = () => stagedUpdate ? openUpdateDialog() : runUpdateCheck({ force: true })
