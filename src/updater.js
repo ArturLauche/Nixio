@@ -54,7 +54,9 @@ export function updateOptions(result, desktopBridge) {
   const verified = new Set(result.verifiedPackages ?? [])
   const canStage = typeof desktopBridge?.stageUpdate === "function"
   const canApply = canStage && typeof desktopBridge?.applyUpdate === "function" && result.coreUpdateSupported !== false
-  const core = canApply && !result.coreUpdateFailed && !result.coreUnverified && !result.coreElectronMismatch
+  // Main verifies the exact core for this runtime, so a verified core is compatible even when the
+  // release also carries packages for another Electron. The mismatch flag only explains a fallback.
+  const core = canApply && !result.coreUpdateFailed && !result.coreUnverified
     ? assets.find((asset) => isCoreAsset(asset.name) && verified.has(asset.name)) ?? null
     : null
   const installers = assets.filter((asset) => isInstallerAsset(asset.name) && (!canStage || verified.has(asset.name)))
@@ -63,7 +65,7 @@ export function updateOptions(result, desktopBridge) {
   else if (!canApply) reason = "coreUnsupported"
   else if (result.coreUpdateFailed) reason = "coreUpdateFailed"
   else if (result.coreUnverified) reason = "coreUnverified"
-  else if (result.coreElectronMismatch) reason = "coreElectronMismatch"
+  else if (!core && result.coreElectronMismatch) reason = "coreElectronMismatch"
   else if (!core) reason = "coreUnavailable"
   return { core, installers, reason }
 }

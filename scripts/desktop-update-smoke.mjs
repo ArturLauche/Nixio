@@ -288,7 +288,63 @@ try {
   await embeddedPage.evaluate(() => { window.khungThoaiDesktop.closeWindow().catch(() => {}) }).catch(() => {})
   await restarted.close()
   restarted = null
-  console.log("PASS: one-click update, backup retry, recovery and manual rollback from an updated core")
+
+  // A clean foreground update after the rollback: no corrupted backup and no intermediate retry.
+  app = await _electron.launch({ executablePath, args, env, timeout: 30000 })
+  const cleanPage = await app.firstWindow()
+  cleanPage.on("dialog", (dialog) => dialog.accept())
+  await cleanPage.waitForFunction(() => document.getElementById("autosave-status").textContent.includes("Tự lưu mỗi 20 giây"))
+  await app.evaluate(({ app, ipcMain }, asset) => {
+    const path = process.getBuiltinModule("path")
+    const { createRequire } = process.getBuiltinModule("module")
+    const require = createRequire(path.join(app.getAppPath(), "package.json"))
+    const { UpdateDownload } = require("./desktop/update-download.cjs")
+    const stage = UpdateDownload.prototype.stage
+    UpdateDownload.prototype.stage = function (name) {
+      this.available = [asset]
+      this.download = async (_asset, _directory, { progress }) => {
+        progress(45)
+        progress(100)
+        return asset.file
+      }
+      return stage.call(this, name)
+    }
+    const installer = { name: "nixio_" + asset.version + "_amd64.deb", size: 400, downloadUrl: "https://github.com/wiothemilo-lang/Nixio/releases" }
+    globalThis.updateSmokeResult = {
+      ok: true, currentVersion: app.getVersion(), latestVersion: asset.version,
+      hasUpdate: true, coreUpdateSupported: true,
+      release: { assets: [{ name: asset.name, size: asset.size }, installer] },
+      verifiedPackages: [asset.name, installer.name],
+    }
+    ipcMain.removeHandler("khung-thoai:check-update")
+    ipcMain.handle("khung-thoai:check-update", () => ({ value: globalThis.updateSmokeResult }))
+  }, nextAsset)
+  await cleanPage.locator("#project-file").setInputFiles({
+    name: "Draft.khungthoai", mimeType: "application/octet-stream",
+    buffer: Buffer.from(await project.arrayBuffer()),
+  })
+  await cleanPage.getByText("Draft before update", { exact: true }).first().waitFor({ state: "attached" })
+  await cleanPage.locator("#menu-help-trigger").click()
+  await cleanPage.locator("#check-update").click()
+  await cleanPage.locator("#update-light").waitFor({ state: "visible" })
+  assert.match(await cleanPage.locator("#update-light").textContent(), /Cập nhật và khởi động lại/)
+  await rm(devtools, { force: true })
+  const cleanExit = once(app.process(), "exit", { signal: AbortSignal.timeout(20000) })
+  await cleanPage.locator("#update-light").click().catch((error) => {
+    if (!/closed|destroyed/i.test(error.message)) throw error
+  })
+  assert.equal((await cleanExit)[0], 0)
+  app = null
+  await waitFor(() => manager.state().active === next && manager.state().booting === null, "clean one-click confirmation")
+  restarted = await connectRelaunch()
+  const [cleanPageAfter] = restarted.contexts()[0].pages()
+  assert.equal(await cleanPageAfter.evaluate(async () => (await window.khungThoaiDesktop.appInfo()).version), next)
+  await cleanPageAfter.getByText("Draft before update", { exact: true }).first().waitFor({ state: "attached" })
+  await waitFor(() => manager.state().recovery === null, "clean one-click project recovery")
+  await cleanPageAfter.evaluate(() => { window.khungThoaiDesktop.closeWindow().catch(() => {}) }).catch(() => {})
+  await restarted.close()
+  restarted = null
+  console.log("PASS: clean one-click, backup retry, recovery and manual rollback from an updated core")
 } finally {
   await restarted?.close().catch(() => {})
   await app?.close().catch(() => {})

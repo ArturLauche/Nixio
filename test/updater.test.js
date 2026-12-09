@@ -575,26 +575,37 @@ test("the update dialog exposes one verified lightweight action and only this de
   assert.deepEqual(updateOptions(result), { core: null, installers: [foreign, installer], reason: "coreDesktopOnly" })
 })
 
-test("a core built for another Electron explains why the installer is required", () => {
+test("a mixed release keeps the exact core and only a genuine mismatch falls back", () => {
   const runtime = { platform: "linux", arch: "x64", electron: "45.5.0" }
-  const core = { name: "Nixio-2.0.0-linux-x64-core-e46.0.0.nxupdate" }
+  const exact = { name: "Nixio-2.0.0-linux-x64-core-e45.5.0.nxupdate" }
+  const other = { name: "Nixio-2.0.0-linux-x64-core-e46.0.0.nxupdate" }
   const installer = { name: "nixio_2.0.0_amd64.deb" }
-  const result = {
+  const bridge = { stageUpdate() {}, applyUpdate() {} }
+  const mixed = {
     ok: true, hasUpdate: true, latestVersion: "2.0.0",
-    release: { assets: [core, installer] },
-    verifiedPackages: [installer.name],
-    coreElectronMismatch: true,
+    release: { assets: [exact, other, installer] },
+    verifiedPackages: [exact.name, installer.name],
     detectedTarget: runtime,
   }
-  const bridge = { stageUpdate() {}, applyUpdate() {} }
-  assert.equal(hasCoreForOtherElectron(result, runtime), true)
-  assert.equal(hasCoreForOtherElectron({
-    ...result,
-    release: { assets: [{ name: "Nixio-2.0.0-linux-x64-core-e45.5.0.nxupdate" }] },
-  }, runtime), false)
-  assert.equal(updateOptions(result, bridge).reason, "coreElectronMismatch")
-  // Even a mismatched core that somehow reached the verified list cannot become the primary action.
-  assert.equal(updateOptions({ ...result, verifiedPackages: [core.name, installer.name] }, bridge).core, null)
+  assert.equal(hasCoreForOtherElectron(mixed, runtime), false)
+  assert.deepEqual(updateOptions(mixed, bridge), { core: exact, installers: [installer], reason: "lightweightHint" })
+
+  const mismatched = {
+    ...mixed,
+    release: { assets: [other, installer] },
+    verifiedPackages: [installer.name],
+    coreElectronMismatch: true,
+  }
+  assert.equal(hasCoreForOtherElectron(mismatched, runtime), true)
+  assert.equal(updateOptions(mismatched, bridge).core, null)
+  assert.equal(updateOptions(mismatched, bridge).reason, "coreElectronMismatch")
+
+  // The verified exact core wins even if a stale presentation flag arrives with it.
+  assert.equal(updateOptions({ ...mixed, coreElectronMismatch: true }, bridge).core, exact)
+  assert.equal(updateOptions({ ...mixed, coreElectronMismatch: true }, bridge).reason, "lightweightHint")
+
+  // The unsigned guard still suppresses a core that did not pass verification.
+  assert.equal(updateOptions({ ...mixed, coreUnverified: true }, bridge).core, null)
 })
 
 test("release ordering preserves large numeric prerelease identifiers", () => {

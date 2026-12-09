@@ -311,8 +311,10 @@ try {
   assert.equal(await updaterPage.evaluate(() => window.updateTest.calls.length), 1, "core apply and rollback both require backups")
 
   // The same dialog at 320px with Japanese copy: the version, primary action and focus must all
-  // survive the longest shipped strings without horizontal overflow.
-  const narrow = await browser.newPage({ viewport: { width: 320, height: 720 } })
+  // survive the longest shipped strings without horizontal overflow. Navigate the settings at the
+  // app's normal width: the desktop shell has a 650px minimum, so the 320px titlebar is not a
+  // supported surface and its menus can overlap the header actions.
+  const narrow = await browser.newPage({ viewport: { width: 1280, height: 720 } })
   narrow.on("pageerror", error => errors.push(error.message))
   await narrow.addInitScript(() => {
     try { localStorage.setItem("khung-thoai-locale", "ja") } catch {}
@@ -340,6 +342,7 @@ try {
   await narrow.locator('#settings-dialog [data-proxy="check-update"]').click()
   const narrowDialog = narrow.locator("#update-dialog[open]")
   await narrowDialog.waitFor()
+  await narrow.setViewportSize({ width: 320, height: 720 })
   assert.equal(await narrow.locator("#update-dialog-title").innerText(), "Nixio 1.4.5 が利用可能です")
   assert.ok(await narrowDialog.evaluate(el => el.getBoundingClientRect().width <= innerWidth && el.scrollWidth <= el.clientWidth),
     "update dialog overflows a 320px viewport")
@@ -347,6 +350,7 @@ try {
     "update actions overflow a 320px viewport")
   assert.equal(await narrow.locator("#update-light").isVisible(), true)
   assert.equal(await narrow.evaluate(() => document.activeElement?.id), "update-light")
+  await narrow.setViewportSize({ width: 1280, height: 720 })
   await narrow.close()
 
   assert.deepEqual(errors, [])
