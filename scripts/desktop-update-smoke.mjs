@@ -327,7 +327,11 @@ try {
   restarted = null
 
   // A clean foreground update after the rollback: no corrupted backup and no intermediate retry.
+  // The first apply discarded its downloaded fixture and the broken-core step replaced the source
+  // archive, so rebuild the valid next package from the unpacked app before staging it again.
   console.log("phase: clean one-click")
+  await createPackage(unpacked, path.join(source, "app.asar"))
+  const cleanAsset = await asset(next, source)
   app = await _electron.launch({ executablePath, args, env, timeout: 30000 })
   const cleanPage = await app.firstWindow()
   cleanPage.on("dialog", (dialog) => dialog.accept())
@@ -356,7 +360,7 @@ try {
     }
     ipcMain.removeHandler("khung-thoai:check-update")
     ipcMain.handle("khung-thoai:check-update", () => ({ value: globalThis.updateSmokeResult }))
-  }, nextAsset)
+  }, cleanAsset)
   await cleanPage.locator("#project-file").setInputFiles({
     name: "Draft.khungthoai", mimeType: "application/octet-stream",
     buffer: Buffer.from(await project.arrayBuffer()),
