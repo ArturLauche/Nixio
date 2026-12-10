@@ -53,7 +53,7 @@ import { checkUndoToken, copyEditor, EditHistory, HISTORY_HEAD, HISTORY_START } 
 import { cleanupRectangle, paintCleanupMask } from "./cleanup.js"
 import { translationLabel, translationSignature } from "./translation.js"
 import { resumePending } from "./incremental-translation.js"
-import { allFonts, loadCustomFont, registerFontName, restoreCustomFonts } from "./fonts.js"
+import { allFonts, ensureBundledFonts, loadCustomFont, registerFontName, restoreCustomFonts } from "./fonts.js"
 import { alignBoxes, distributeBoxes, duplicateBox, reorderBox } from "./tools.js"
 import { cleanRawPageImage, cleanRawPixels, cleanupStrengthPercent, despeckleRadius } from "./raw-cleanup.js"
 import { createNotificationCenter } from "./notifications.js"
@@ -2899,6 +2899,12 @@ restoreCustomFonts().then((restored) => {
   if (!restored.length) return
   renderFontOptions()
   if (selectedPage()) render()
+})
+
+// Bundled lettering fonts load from local woff2 subsets; repaint once they arrive so text that
+// was measured against the fallback face is redrawn at its real metrics.
+ensureBundledFonts().then((loaded) => {
+  if (loaded.length && selectedPage()) render()
 })
 
 render()
