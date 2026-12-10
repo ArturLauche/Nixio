@@ -198,13 +198,13 @@ function drawSpeechBalloon(context, g, box) {
 function drawThoughtBalloon(context, g, box) {
   const rx = Math.max(1, g.w / 2)
   const ry = Math.max(1, g.h / 2)
-  const bumps = Math.round(clamp(Math.min(g.w, g.h) / 16, 8, 16))
+  const bumps = Math.round(clamp(Math.min(g.w, g.h) / 11, 10, 18))
   const outer = []
   const inner = []
   for (let i = 0; i < bumps; i++) {
     const angle = i * Math.PI * 2 / bumps
-    outer.push(ellipsePoint(rx * 1.07, ry * 1.07, angle))
-    inner.push(ellipsePoint(rx * 0.93, ry * 0.93, angle + Math.PI / bumps))
+    outer.push(ellipsePoint(rx * 1.09, ry * 1.09, angle))
+    inner.push(ellipsePoint(rx * 0.91, ry * 0.91, angle + Math.PI / bumps))
   }
   context.beginPath()
   context.moveTo(inner[0].x, inner[0].y)
