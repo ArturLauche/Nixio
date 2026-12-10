@@ -2664,6 +2664,38 @@ details.tree-node[open] > summary .icon:first-child {
   cursor: grabbing;
 }
 
+/* The balloon tail handle sits wherever the tail tip is, often outside the outline, and is a
+   round dot so it reads as a pin at the tail end rather than a resize square. */
+.tail-handle {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  border: 1.5px solid var(--handle-ink);
+  box-shadow: var(--handle-shadow);
+  transform: translate(-50%, -50%);
+  cursor: grab;
+  z-index: 8;
+}
+
+.tail-handle:active {
+  cursor: grabbing;
+}
+
+.tail-dir-row {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+}
+
+.tail-dir-row .tail-dir {
+  padding-inline: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+
 .draft-rect {
   position: absolute;
   border: 1.5px dashed var(--accent);
