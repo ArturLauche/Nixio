@@ -31,14 +31,19 @@ export function allFonts() {
 }
 
 // Loads the bundled faces so the first canvas paint measures real lettering metrics instead of
-// the sans-serif fallback. Failures are swallowed per face: a missing file degrades to the same
-// fallback a system font miss always has, never to a broken editor.
+// the sans-serif fallback. The sample text matters: the faces ship as unicode-range subsets, and
+// load() with empty text matches no subset, loads nothing and reports success. Failures are
+// swallowed per face: a missing file degrades to the same fallback a system font miss always
+// has, never to a broken editor.
+const bundledFontSample =
+  "AaBbCcEeGgHhIiKkMmNnOoPpRrSsTtUuXxYyĐđƠơƯưĂăÂâÊêÔôếềểễệộợứừự0123456789"
+
 export async function ensureBundledFonts() {
   if (typeof document === "undefined" || !document?.fonts?.load) return []
   const loaded = []
   for (const face of bundledFontLoads) {
     try {
-      const faces = await document.fonts.load(face)
+      const faces = await document.fonts.load(face, bundledFontSample)
       if (faces.length) loaded.push(face)
     } catch {
       // A face that cannot load falls back silently, exactly like an absent system font.
