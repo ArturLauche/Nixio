@@ -146,6 +146,12 @@ export function parseCsv(source, { delimiter } = {}) {
       quoted = true
       continue
     }
+    // Text after a closing quote is not a field terminator: a hand-edited or spreadsheet-exported
+    // cell such as `"x"y` must keep its tail instead of silently losing it.
+    if (closedQuote) {
+      closedQuote = false
+      if (char !== separator && char !== "\n" && char !== "\r") field += '"'
+    }
     if (char === separator) {
       row.push(field)
       field = ""

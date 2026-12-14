@@ -20,9 +20,16 @@ const MAX_FENCES = 16
 const invalidJson = (label) => retryableContentError(label + " trả dữ liệu JSON không hợp lệ.")
 
 // Reasoning blocks emitted by local reasoning models (DeepSeek/Qwen) are dropped before extraction,
-// because their prose routinely contains braces that are not the answer.
+// because their prose routinely contains braces that are not the answer. Only a *paired* block is
+// removed: a lone `</think>` tag in prose or inside a JSON string is text the answer needs, and an
+// unterminated ` thinking` is left in place so the object scanner still sees the whole answer.
+const reasoningBlock = /<think\b[^>]*>[\s\S]*?<\/think\s*>/gi
+const reasoningPrefix = /[\s\S]*?<\/think\s*>/i
 function stripReasoning(rawText) {
-  return rawText.replace(/[\s\S]*?<\/think>/gi, "").trim()
+  const stripped = rawText.replace(reasoningBlock, "").trim()
+  // A lone close tag still ends an unterminated reasoning prefix, but only when it is not the start
+  // of the answer: a payload that mentions the tag inside a JSON string must stay visible.
+  return stripped.startsWith("{") ? stripped : stripped.replace(reasoningPrefix, "").trim()
 }
 
 // Visit every balanced `{...}` run that starts at the top level of `text`. A brace inside a string
@@ -95,14 +102,19 @@ export function extractJsonObject(rawText, { label = "LLM" } = {}) {
   if (!cleaned) throw retryableContentError(label + " không trả dữ liệu.")
 
   // A fence says which text the model meant as its answer, so fences are read before the surrounding
-  // prose. Scanning every fence, not only the first, is what lets a reasoning fence precede the JSON.
-  const fencePattern = /```(?:json)?\s*([\s\S]*?)\s*```/gi
+  // prose. Scanning every fence, not only the first, is what lets a reasoning fence precede the JSON —
+  // but a fence labelled anything other than `json` is prose (a `thinking` block, a shell paste), so
+  // its contents must never win over the labelled answer that follows.
+  const fencePattern = /```([^\n`]*)\n([\s\S]*?)\s*```/gi
   let match = fencePattern.exec(cleaned)
   let examined = 0
   while (match && examined < MAX_FENCES) {
-    examined += 1
-    const fenced = firstObject(match[1].trim())
-    if (fenced) return fenced
+    const language = match[1].trim().toLowerCase()
+    if (!language || language === "json") {
+      examined += 1
+      const fenced = firstObject(match[2].trim())
+      if (fenced) return fenced
+    }
     match = fencePattern.exec(cleaned)
   }
 

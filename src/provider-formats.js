@@ -156,11 +156,19 @@ export function responsesTools(toolDefs) {
   }]
 }
 
+// Provider usage is untrusted arithmetic input: a stringified or negative counter must never reach
+// the ledger as NaN (which billing reads as a free, estimated call). Non-numeric and negative counts
+// are 0, so the total stays consistent and the caller can still see whether it was measured.
+const usageCount = (value) => {
+  const number = Number(value)
+  return Number.isFinite(number) && number > 0 ? Math.round(number) : 0
+}
+
 function anthropicUsage(usage) {
   if (!usage) return null
-  const prompt = Number(usage.input_tokens || 0) + Number(usage.cache_read_input_tokens || 0) + Number(usage.cache_creation_input_tokens || 0)
-  const output = Number(usage.output_tokens || 0)
-  return { promptTokens: prompt, outputTokens: output, cachedTokens: Number(usage.cache_read_input_tokens || 0), totalTokens: prompt + output }
+  const prompt = usageCount(usage.input_tokens) + usageCount(usage.cache_read_input_tokens) + usageCount(usage.cache_creation_input_tokens)
+  const output = usageCount(usage.output_tokens)
+  return { promptTokens: prompt, outputTokens: output, cachedTokens: usageCount(usage.cache_read_input_tokens), totalTokens: prompt + output }
 }
 
 function finishAnthropicBlocks(blocks) {

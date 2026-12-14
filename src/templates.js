@@ -56,12 +56,17 @@ export function validateTemplate(raw) {
 
 const templateKey = (name) => templateName(name).toLowerCase()
 
+// The catalog rides along in the same list but never spends the user budget: `MAX_PROJECT_TEMPLATES`
+// counts only user templates, so four builtins cannot silently shrink "up to 40 user templates".
+const userTemplateCount = (list) => list.filter((item) => !item.builtin).length
+
 // Dedupe by name the way presets do: a later entry replaces an earlier user
 // template, but nothing replaces a catalog entry — user templates never shadow
 // the built-in list.
 export function mergeTemplates(existing = [], incoming = [], limit = MAX_PROJECT_TEMPLATES) {
   const result = [...existing]
   const indexByName = new Map(result.map((item, index) => [templateKey(item.name), index]))
+  let userCount = userTemplateCount(result)
   for (const item of incoming) {
     const valid = validateTemplate(item)
     if (!valid) continue
@@ -71,9 +76,10 @@ export function mergeTemplates(existing = [], incoming = [], limit = MAX_PROJECT
       if (!result[at].builtin) result[at] = valid
       continue
     }
-    if (result.length >= limit) continue
+    if (userCount >= limit) continue
     indexByName.set(key, result.length)
     result.push(valid)
+    userCount++
   }
   return result
 }
@@ -91,7 +97,7 @@ export function upsertTemplate(list, template, { overwrite = false } = {}) {
     next[at] = { ...clean, id: list[at].id }
     return next
   }
-  if (list.length >= MAX_PROJECT_TEMPLATES)
+  if (userTemplateCount(list) >= MAX_PROJECT_TEMPLATES)
     throw new Error(`Đã đạt tối đa ${MAX_PROJECT_TEMPLATES} mẫu dự án.`)
   return [...list, clean]
 }

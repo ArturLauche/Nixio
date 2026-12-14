@@ -103,10 +103,14 @@ export function repairJson(text) {
 
     const fenced = fencePattern.exec(source)
     if (fenced) source = fenced[1].trim()
-    const start = source.indexOf("{")
-    if (start < 0) return failure()
+    // Tool arguments are an object. When the answer's first structure is an array, the wrapper is
+    // part of the answer: unwrapping `[{"a":1}]` into `{"a":1}` invented an object the model never
+    // sent, which is exactly what the array rejection above is meant to prevent.
+    const firstBrace = source.indexOf("{")
+    const firstBracket = source.indexOf("[")
+    if (firstBrace < 0 || (firstBracket >= 0 && firstBracket < firstBrace)) return failure()
 
-    const value = tryParseObject(rebuild(source.slice(start)))
+    const value = tryParseObject(rebuild(source.slice(firstBrace)))
     return value ? { ok: true, value, repaired: true } : failure()
   } catch {
     return failure()

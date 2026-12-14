@@ -67,6 +67,10 @@ test("recallSpilledOutput pages with a next offset and returns null for unknown 
   })
   assert.equal(recallSpilledOutput(store, { id, offset: 8, limit: 99 }).nextOffset, null)
   assert.equal(recallSpilledOutput(store, { id: "nope" }), null)
+  // An explicit zero is the smallest page, not "use the default".
+  assert.equal(recallSpilledOutput(store, { id, limit: 0 }).text.length, 1)
+  assert.equal(recallSpilledOutput(store, { id, limit: -1 }).text.length, 1)
+  assert.equal(recallSpilledOutput(store, { id, limit: 4 }).text.length, 4)
 })
 
 test("pruneOldToolResults shortens a spilled preview but keeps its recall notice", () => {

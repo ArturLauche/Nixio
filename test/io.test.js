@@ -115,6 +115,15 @@ test("parseCsv keeps quoted commas, doubled quotes and line breaks inside a fiel
   assert.deepEqual(parseCsv(""), [])
 })
 
+test("text typed after a closing quote survives instead of vanishing", () => {
+  // Spreadsheet exports and hand-edited files both carry this shape (inches, quotes in prose);
+  // dropping the tail silently deleted dialogue, so the stray text stays in the field.
+  assert.deepEqual(parseCsv('a\n"x"y\n'), [["a"], ['x"y']])
+  assert.deepEqual(parseCsv('a\n"x" y\n'), [["a"], ['x" y']])
+  assert.deepEqual(parseCsv('a\n"x""y"z\n'), [["a"], ['x"y"z']])
+  assert.deepEqual(parseCsv('"a","b"\n'), [["a", "b"]], "clean quoting is unaffected")
+})
+
 test("parseCsv follows the delimiter of the header row", () => {
   // A locale whose spreadsheet writes semicolons between columns.
   assert.deepEqual(parseCsv("Page;Translation\n1;Xin chào\n"), [["Page", "Translation"], ["1", "Xin chào"]])

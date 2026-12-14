@@ -99,6 +99,9 @@ test("a non-streamed Anthropic answer decodes the same way, and broken tool JSON
   const decoded = decodeAnthropicMessage({ content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 2 } })
   assert.equal(decoded.text, "ok")
   assert.equal(decoded.usage.totalTokens, 3)
+  // Untrusted counters never reach the ledger as NaN or a negative billable value.
+  const broken = decodeAnthropicMessage({ content: [], usage: { input_tokens: -3, output_tokens: "oops" } })
+  assert.deepEqual(broken.usage, { promptTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0 })
   const decoder = createAnthropicStreamDecoder()
   decoder.push({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "t", name: "x" } })
   decoder.push({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: "{oops" } })
