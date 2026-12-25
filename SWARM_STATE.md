@@ -133,6 +133,14 @@ Integration branch: `feat/agent-workspace-refactor` (== main @ f5ddae8 at run st
   build 770ms ✓, eval 35/35 ✓, coverage 83.86% total / chat.js 78.41% / all 6 modules 100% lines ✓,
   diff-check ✓. Integration head 50964fb. Merge queue empty.
 
+- 2026-12-25T~16:20Z (P3-F2 dispatched): **IME keyCode 229 + history-labels scan extension** to
+  Mistral 5 Flash Max writer (routing per §4: well-specified pattern-match + test infra = light
+  slice). taskId `…delegate-task:p3-f2-ime-scan-r1`, worktree-isolated. Scope: (1) chat.js:1484
+  add \`&& e.keyCode !== 229\` to ask-user IME guard (matches existing 3-site pattern at :676/
+  :1316/:2586) + new IME tests for ask-user input; (2) test/history-labels.test.js extend scan to
+  include src/agent-review-ui.js ONLY (not all of src/ — tool files have injected bare checkpoint()
+  calls that would false-positive). Integration head d37c7f8.
+
 ### Thread 3 takeover record (2026-12-25T13:39Z)
 
 - Thread 3 (this thread) took over from thread 2 (mcp:386f4351-fe22-4e88-8fdd-d0ee59d7e0f4) per the
@@ -265,6 +273,7 @@ Finish line: page-12 three-frame scenario works end-to-end with simulated provid
 | F-10 | F-10 refusal-memory hardening: (1) add PROJECT_MISMATCH guard to rejectIds (mirroring applyReviewChanges F-9 pattern); (2) scope in-memory rejectionLog per projectId (currently session-global, causes cross-project contamination). Pre-fix red proof required. | writer-f10 | **kimi-k3.2-flash/max** (routing per §4: HARD slice — touches review/apply semantics + cross-project data integrity; FIRST Kimi slice after quota reset 15:20:43Z) | MERGED c3e3e14 | swarm/f10-refusal-memory (worktree t3-7f1b3b45, rebased conflict-free) | GREEN (orchestrator gate on merged result: 1930/1883/0/47, build 607ms, eval 35/35, coverage 83.43% total / agent-session.js 100% lines / agent-review-ui.js 100% lines, diff-check ✓, pins 70/70 ✓); pre-fix red proof: 4 tests fail on unfixed code, all pass after; source 28 lines (focused bug fix, under floor — recorded); no new i18n keys |
 | P2-4b | Phase 2 dock slice 4b: IME behavior verification + hardening (Enter during vi/ja IME composition must not send) + progress-line consolidation (replace #chat-status plain text during runs, not additive). LAST Phase 2 slice before gate. | writer-p2-4b | **mistral-5-0-flash/max** (routing per §4: IME guard is well-pinned existing behavior; progress consolidation is UI wiring) | MERGED d5c5ac0 | swarm/p2-4b-ime-progress (worktree) | GREEN (Phase 2 gate §3f) |
 | P3-F1 | Phase 3 fix: i18n hardening for agent panel — 6 verified MATERIAL/MINOR findings from frontend review (hardcoded VI aria-labels at index.html:1058/:1099/:1107/:1125/:1128, hardcoded "Tools"/"Think" at chat.js:615-616). Locale files orchestrator-owned; writer hands new key strings. | writer-p3-f1 | **mistral-5-0-flash/max** (routing per §4: i18n/mechanical = light slice) | MERGED cb2693e (+ glue d3bd818 + test fix 50964fb) | swarm/p3-f1-i18n (worktree t3-ba1613cf, rebased conflict-free) | GREEN (orchestrator gate: 1945/1898/0/47, build 770ms, eval 35/35, coverage 83.86%, diff-check ✓); writer stop-conditioned on findings 1&2 pending locale keys (correct); 1 test regex fix by orchestrator |
+| P3-F2 | Phase 3 fix: IME keyCode 229 hardening (chat.js:1484 ask-user guard) + history-labels scan extension (test/history-labels.test.js → src/agent-review-ui.js). Batched verifier Lens C+D minors. | writer-p3-f2 | **mistral-5-0-flash/max** (routing per §4: well-specified pattern-match + test infra = light slice) | RUNNING | swarm/p3-f2-ime-scan (worktree) | taskId: node:delegated-task:command%3Amcp%3Adcba0379-30c3-4488-af39-d340e3d67ebb%3Adelegate-task%3Ap3-f2-ime-scan-r1 |
 
 ## 3. Merge queue history
 
