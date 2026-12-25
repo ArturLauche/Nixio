@@ -27,6 +27,18 @@ Integration branch: `feat/agent-workspace-refactor` (== main @ f5ddae8 at run st
   (2) try Hy frontend/UX advisory review; (3) visual/perf measurement; (4) fix only verified material
   findings through merge queue; (5) docs update; (6) final handover in this file.
 
+- 2026-12-25T15:41Z (Phase 3 dispatch): **Verifier + Hy review dispatched in parallel**, both
+  worktree-isolated, both read-only briefs. Verifier: `acpRegistry_mistral_vibe` /
+  `mistral-5-0-flash` (thinking=max, mode=auto-approve), taskId
+  `…delegate-task:p3-verifier-r1`, 6 named lenses (A: P1-2 unguarded acquire; B: P1-4 falsy
+  frame-handle; C: P1-5 history-labels scan gap; D: P2-4b IME keyCode 229; E: P2-4a effort-menu +
+  popover-flip deviations; F: finish-line scenario end-to-end). Hy: `opencode` /
+  `opencode/hy4-flash-free` (variant=high), taskId `…delegate-task:p3-hy-review-r1`, 5 lenses
+  (visual design, responsive 300/380/720, i18n, a11y, IME/keyboard) — Hy ACCEPTED the task (no
+  immediate quota error; free-tier quota may have recovered since ~14:56Z). Integration head
+  13bc34a. Merge queue empty. No writers running. Semaphores respected: no orchestrator-run
+  builds/tests while both reviewers hold their worktree lanes.
+
 ### Thread 3 takeover record (2026-12-25T13:39Z)
 
 - Thread 3 (this thread) took over from thread 2 (mcp:386f4351-fe22-4e88-8fdd-d0ee59d7e0f4) per the
