@@ -368,6 +368,7 @@ test("rejectIds: nothing rejected records nothing; a rejection is recorded under
   const recorded = []
   const rejectedRows = [change("c1"), change("c2")]
   const flow = createReviewDecisionFlow({
+    getProjectId: () => "project-origin",
     recordDecisions: (a, r, p) => recorded.push({ applied: a, rejected: r, projectId: p }),
     rejectChanges: (review, ids) => (ids.length ? rejectedRows : []),
   })
@@ -381,9 +382,50 @@ test("rejectIds: nothing rejected records nothing; a rejection is recorded under
   assert.deepEqual(decision.rejected, rejectedRows)
   assert.deepEqual(recorded, [{ applied: [], rejected: rejectedRows, projectId: "project-origin" }])
 
-  const falsy = flow.rejectIds({ projectId: null, changes: rejectedRows }, ["c1"])
+  // Falsy origin is allowed while getProjectId() is still that same falsy project (F-10 guard).
+  const falsyFlow = createReviewDecisionFlow({
+    getProjectId: () => null,
+    recordDecisions: (a, r, p) => recorded.push({ applied: a, rejected: r, projectId: p }),
+    rejectChanges: (review, ids) => (ids.length ? rejectedRows : []),
+  })
+  const falsy = falsyFlow.rejectIds({ projectId: null, changes: rejectedRows }, ["c1"])
   assert.equal(falsy.kind, "rejected")
   assert.deepEqual(recorded.at(-1), { applied: [], rejected: rejectedRows, projectId: null })
+})
+
+test("rejectIds: a cross-project review is refused before any side effect (F-10 PROJECT_MISMATCH)", () => {
+  const rejectedRow = change("c1")
+  const { flow, calls } = flowHarness({
+    isBusy: () => true,
+    rejectChanges: (review, ids) => { calls.rejectChanges.push({ review, ids }); return [rejectedRow] },
+  })
+  const review = { projectId: "project-origin", changes: [change("c1"), change("c2", { status: "applied" })] }
+
+  const decision = flow.rejectIds(review, ["c1"])
+  assert.deepEqual(decision, { kind: "refused", refused: true, reason: "PROJECT_MISMATCH" })
+  assert.deepEqual(calls.setStatus, [{ key: "agent.review.conflicts", params: { count: 1 } }], "status count is the open rows")
+  assert.equal(calls.rejectChanges.length, 0, "engine rejectChanges never reached")
+  assert.equal(calls.recordDecisions.length, 0, "no rejection memory written")
+  assert.equal(calls.onBusy, 0, "project refusal is decided before the busy refusal")
+  assert.equal(calls.checkpoint.length, 0)
+  assert.equal(calls.render, 0)
+
+  // Switching back to the review's origin project re-enables rejecting rows.
+  const reopened = flowHarness({
+    rejectChanges: () => [rejectedRow],
+  })
+  assert.equal(reopened.flow.rejectIds({ projectId: "project-open", changes: [change("c1")] }, ["c1"]).kind, "rejected")
+})
+
+test("rejectIds: falsy origin review is allowed only while the same falsy project is open", () => {
+  const rejectedRow = change("c1")
+  const allowed = flowHarness({ getProjectId: () => null, rejectChanges: () => [rejectedRow] })
+  assert.equal(allowed.flow.rejectIds({ projectId: null, changes: [change("c1")] }, ["c1"]).kind, "rejected")
+
+  const switched = flowHarness({ getProjectId: () => "project-open", rejectChanges: () => [rejectedRow] })
+  const refused = switched.flow.rejectIds({ projectId: null, changes: [change("c1")] }, ["c1"])
+  assert.equal(refused.reason, "PROJECT_MISMATCH")
+  assert.equal(switched.calls.rejectChanges.length, 0)
 })
 
 // --- Review-card display decisions --------------------------------------------------------------------

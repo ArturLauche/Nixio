@@ -34,7 +34,10 @@ export function createAgentSession({
 } = {}) {
   const store = { ...defaultStorage, ...storage }
   let history = []
-  let rejectionLog = []
+  // Rejection memory is keyed by projectId so a late decision for one project never merges into
+  // whichever project's rejections loadSession most recently placed in memory (F-10).
+  const rejectionLogs = new Map()
+  let activeProjectId = getProjectId()
   let syncPending = false
   let turnProjectId = null
   // turnProjectId alone cannot tell an unsaved (falsy) turn origin apart from no active turn.
@@ -54,11 +57,11 @@ export function createAgentSession({
   }
 
   function getRejectionLog() {
-    return rejectionLog
+    return rejectionLogs.get(activeProjectId) ?? []
   }
 
   function setRejectionLog(next) {
-    rejectionLog = next
+    rejectionLogs.set(activeProjectId, next)
   }
 
   function getTurnProjectId() {
@@ -111,7 +114,8 @@ export function createAgentSession({
     syncPending = false
     const saved = store.loadProjectChatSession(projectId)
     history = saved.history
-    rejectionLog = store.loadProjectRejections(projectId)
+    activeProjectId = projectId
+    rejectionLogs.set(projectId, store.loadProjectRejections(projectId))
     conversationId = saved.conversationId || createConversationId(projectId)
     return saved
   }
@@ -156,9 +160,16 @@ export function createAgentSession({
     // pass their pinned origin explicitly so post-turn decisions never land in another project, and
     // an explicit falsy origin stays memory-only instead of falling through to getProjectId().
     const targetProjectId = projectId === undefined ? resolveTurnProject() : projectId
-    if (rejected.length) rejectionLog = recordRejections(rejectionLog, rejected)
-    if (applied.length) rejectionLog = clearRejections(rejectionLog, applied)
-    if ((applied.length || rejected.length) && targetProjectId) store.saveProjectRejections(targetProjectId, rejectionLog)
+    if (!applied.length && !rejected.length) return
+    // Load the target's own stored log on a cache miss; falsy origins stay memory-only and never
+    // read or write project rejection storage. The open project's visible log is left untouched
+    // unless it is itself the target.
+    let log = rejectionLogs.get(targetProjectId)
+    if (log === undefined) log = targetProjectId ? store.loadProjectRejections(targetProjectId) : []
+    if (rejected.length) log = recordRejections(log, rejected)
+    if (applied.length) log = clearRejections(log, applied)
+    rejectionLogs.set(targetProjectId, log)
+    if (targetProjectId) store.saveProjectRejections(targetProjectId, log)
   }
 
   return Object.freeze({

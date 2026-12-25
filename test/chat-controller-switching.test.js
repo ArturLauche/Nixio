@@ -694,16 +694,17 @@ test("F-9: late review decisions after an A→B switch never write B rejections,
   const bRejectionsBefore = loadProjectRejections("project-2")
   const rejectionsMapBefore = JSON.parse(rejectionsRaw())
 
-  // Late reject (rememberDecisions path) on a detached row button writes A's origin, never B.
+  // Late reject on a detached row button is also refused while B is open (F-10 rejectIds guard).
   rejectRowButton(card, 0).click()
+  assert.equal(harness.status(), translate("vi", "agent.review.conflicts", { count: 2 }), "late reject refused with open-row count 2")
+  assert.deepEqual(loadProjectRejections("project-a"), [], "refused late reject writes no origin rejections")
   assert.deepEqual(loadProjectRejections("project-2"), bRejectionsBefore, "B rejection storage unchanged by late reject")
-  assert.deepEqual(JSON.parse(rejectionsRaw())["project-2"], rejectionsMapBefore["project-2"], "stored B slot untouched")
-  assert.ok(loadProjectRejections("project-a").some((entry) => entry.key.startsWith("pa|")), "late rejection persisted under origin A")
+  assert.deepEqual(JSON.parse(rejectionsRaw()), rejectionsMapBefore, "whole rejection store untouched")
   assert.equal(pagesA[0].boxes[0].text, "Cũ 1", "reject never writes pages")
 
-  // Late apply on the remaining pending row and accept-all are refused while B is open.
+  // Late apply on the still-pending row and accept-all are refused while B is open.
   acceptRowButton(card, 1).click()
-  assert.equal(harness.status(), translate("vi", "agent.review.conflicts", { count: 1 }), "refusal reason surfaced via status")
+  assert.equal(harness.status(), translate("vi", "agent.review.conflicts", { count: 2 }), "refusal reason surfaced via status with both rows still open")
   acceptAllButton(card).click()
   assert.equal(pagesA[0].boxes[0].text, "Cũ 1")
   assert.equal(pagesA[0].boxes[1].text, "Cũ 2", "origin pages untouched while another project is open")
@@ -770,10 +771,73 @@ test("F-9: falsy-origin review rejections stay memory-only after switching to a 
     assert.equal(rejectionsRaw(), null, "falsy-origin rejection never touches rejection storage key")
 
     acceptAllButton(card).click()
-    assert.equal(harness.status(), translate("vi", "agent.review.conflicts", { count: 1 }))
+    // Row 0 was not rejected (cross-project reject is refused since F-10), so both rows are open.
+    assert.equal(harness.status(), translate("vi", "agent.review.conflicts", { count: 2 }))
     assert.deepEqual(pagesUnsaved[0].boxes.map((box) => box.text), ["Cũ 1", "Cũ 2"])
     assert.deepEqual(pagesDest[0].boxes.map((box) => box.text), ["Cũ 1", "Cũ 2"])
     assert.equal(harness.checkpoints.length, 0)
     assert.equal(rejectionsRaw(), null)
   }
+})
+
+test("F-10: a late reject on a detached A card after switching to B is refused before any side effect", async () => {
+  const pagesA = [reviewPage("pa")]
+  const pagesB = [reviewPage("pb")]
+  const harness = await createHarness({
+    projectId: "project-a",
+    pages: pagesA,
+    prepareStorage: () => {
+      saveProjectRejections("project-2", [{ key: "b-only-key", value: "b-only-value" }])
+    },
+  })
+  const card = await proposeTwoChanges(harness, pagesA[0])
+
+  harness.state.projectId = "project-2"
+  harness.state.pages = pagesB
+  harness.chat.syncProjectSession()
+  const bRejectionsBefore = loadProjectRejections("project-2")
+  const rejectionsMapBefore = JSON.parse(rejectionsRaw())
+
+  rejectRowButton(card, 0).click()
+  assert.equal(harness.status(), translate("vi", "agent.review.conflicts", { count: 2 }), "refusal status surfaced, not rejected count")
+  assert.deepEqual(loadProjectRejections("project-a"), [], "A slot neither polluted with B entries nor written by refused reject")
+  assert.deepEqual(loadProjectRejections("project-2"), bRejectionsBefore, "B rejections unchanged")
+  assert.deepEqual(JSON.parse(rejectionsRaw()), rejectionsMapBefore, "whole rejection store unchanged")
+
+  // Bulk reject-selected on the detached card is refused too.
+  rejectSelectedButton(card).click()
+  assert.deepEqual(JSON.parse(rejectionsRaw()), rejectionsMapBefore, "reject-selected also refused cross-project")
+  assert.deepEqual(loadProjectRejections("project-a"), [])
+})
+
+const rejectSelectedButton = (card) => byButtonText(card, translate("vi", "agent.review.rejectSelected"))[0]
+
+test("F-10: a legitimate decision for A while B's session log is in memory never merges B's rejections into A or B", async () => {
+  const pagesA = [reviewPage("pa")]
+  const pagesB = [reviewPage("pb")]
+  const harness = await createHarness({
+    projectId: "project-a",
+    pages: pagesA,
+    prepareStorage: () => {
+      saveProjectRejections("project-a", [{ key: "a-existing-key", value: "a-existing-value" }])
+      saveProjectRejections("project-2", [{ key: "b-only-key", value: "b-only-value" }])
+    },
+  })
+  const card = await proposeTwoChanges(harness, pagesA[0])
+
+  // Switch A→B loads B's rejections into the session's in-memory log; then projectId changes back to
+  // A without notifying the session (the unnotified projectId change the F-9 guard comment names).
+  harness.state.projectId = "project-2"
+  harness.state.pages = pagesB
+  harness.chat.syncProjectSession()
+  harness.state.projectId = "project-a"
+  harness.state.pages = pagesA
+
+  rejectRowButton(card, 0).click()
+
+  const savedA = loadProjectRejections("project-a")
+  assert.ok(savedA.some((entry) => entry.key === "a-existing-key"), "A's own prior rejection kept")
+  assert.ok(savedA.some((entry) => entry.pageId === "pa" && entry.boxId === "pa-b1"), "A's new rejection saved under A")
+  assert.ok(!savedA.some((entry) => entry.key === "b-only-key"), "B's loaded rejection never leaks into A's stored log")
+  assert.deepEqual(loadProjectRejections("project-2").map((entry) => entry.key), ["b-only-key"], "B's slot untouched by A's decision")
 })

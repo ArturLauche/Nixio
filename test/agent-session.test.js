@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { createAgentSession } from "../src/agent-session.js"
+import { changeKey } from "../src/agent-review.js"
 
 function makeHarness(options = {}) {
   const projectId = "projectId" in options ? options.projectId : "project-a"
@@ -230,7 +231,7 @@ test("listConversations and archiveCurrent delegate using current projectId defa
 })
 
 test("recordDecisions updates rejection memory and persists only for non-empty decisions with truthy projectId", () => {
-  const { session, calls } = makeHarness({ projectId: "p-rej" })
+  const { session, calls } = makeHarness({ projectId: "p-rej", storage: { loadProjectRejections: () => [] } })
   const change = { kind: "text", pageId: "page-1", boxId: "box-1", field: "text", value: "short text" }
 
   session.recordDecisions([], [change])
@@ -251,7 +252,7 @@ test("recordDecisions updates rejection memory and persists only for non-empty d
 })
 
 test("recordDecisions with explicit projectId writes origin rejections after endTurn instead of current project", () => {
-  const { session, state, calls } = makeHarness({ projectId: "project-a" })
+  const { session, state, calls } = makeHarness({ projectId: "project-a", storage: { loadProjectRejections: () => [] } })
   const change = { kind: "text", pageId: "page-1", boxId: "box-1", field: "text", value: "short text" }
   session.beginTurn("project-a")
   session.endTurn()
@@ -346,4 +347,64 @@ test("store round-trips against real chat-storage persistence when no storage ov
   assert.deepEqual(session.restoreConversation(archivedId).map((m) => m.text), ["Xin chào", "Chào bạn"])
   assert.deepEqual(session.listConversations(), [])
   assert.equal(session.loadSession("real-project").history.length, 2)
+})
+
+test("F-10: recordDecisions merges into the target project's own log, never the currently loaded one", () => {
+  const stored = new Map([
+    ["project-a", [{ key: "a-seed", value: "a-val" }]],
+    ["project-b", [{ key: "b-seed", value: "b-val" }]],
+    ["project-c", [{ key: "c-seed", value: "c-val" }]],
+  ])
+  const loads = []
+  const storage = {
+    loadProjectChatSession: () => ({ history: [], todos: [] }),
+    loadProjectRejections: (id) => {
+      loads.push(id)
+      return (stored.get(id) ?? []).map((entry) => ({ ...entry }))
+    },
+    saveProjectRejections: (id, entries) => {
+      stored.set(id, entries.map((entry) => ({ ...entry })))
+      return true
+    },
+  }
+  const { session, state } = makeHarness({ projectId: "project-a", storage })
+  session.loadSession("project-a")
+  state.projectId = "project-b"
+  session.loadSession("project-b")
+  assert.deepEqual(session.getRejectionLog().map((entry) => entry.key), ["b-seed"])
+
+  const changeA = { kind: "text", pageId: "pa", boxId: "pa-b1", field: "text", after: "A proposal" }
+  const changeB = { kind: "text", pageId: "pb", boxId: "pb-b1", field: "text", after: "B proposal" }
+
+  // A late rejection for A while B is loaded merges into A's stored log, never into B's in-memory log.
+  session.recordDecisions([], [changeA], "project-a")
+  assert.deepEqual(stored.get("project-a").map((entry) => entry.key).sort(), ["a-seed", changeKey(changeA)].sort())
+  assert.ok(!stored.get("project-a").some((entry) => entry.key === "b-seed"), "B's entry never leaks into A's slot")
+  assert.deepEqual(stored.get("project-b").map((entry) => entry.key), ["b-seed"], "B's slot untouched by A's decision")
+  assert.deepEqual(session.getRejectionLog().map((entry) => entry.key), ["b-seed"], "open session log still belongs to B")
+
+  // A subsequent legitimate B decision saves B's own log without picking up A's late rejection.
+  session.recordDecisions([], [changeB], "project-b")
+  assert.ok(!stored.get("project-b").some((entry) => entry.pageId === "pa"), "A's change never leaks into B's slot")
+  assert.deepEqual(stored.get("project-b").map((entry) => entry.key).sort(), ["b-seed", changeKey(changeB)].sort())
+
+  // Cached target log is reused on the next decision for A, and applied decisions clear only A's entry.
+  loads.length = 0
+  session.recordDecisions([changeA], [], "project-a")
+  assert.deepEqual(loads, [], "already-cached target log is not reloaded from storage")
+  assert.deepEqual(stored.get("project-a").map((entry) => entry.key), ["a-seed"], "applied decision clears A's rejection only")
+  assert.deepEqual(stored.get("project-b").map((entry) => entry.key).sort(), ["b-seed", changeKey(changeB)].sort())
+
+  // An uncached third project's first decision loads that project's stored log before merging.
+  session.recordDecisions([], [{ kind: "text", pageId: "pc", boxId: "pc-b1", field: "text", after: "C proposal" }], "project-c")
+  assert.deepEqual(loads, ["project-c"])
+  assert.ok(stored.get("project-c").some((entry) => entry.key === "c-seed"))
+  assert.ok(!stored.get("project-c").some((entry) => entry.pageId === "pa" || entry.pageId === "pb"))
+
+  // Falsy target without cache starts from an empty memory-only log and never touches storage.
+  const beforeFalsySaves = stored.size
+  session.recordDecisions([], [{ kind: "text", pageId: "pu", boxId: "pu-b1", field: "text", after: "unsaved" }], null)
+  assert.deepEqual(loads, ["project-c"], "falsy target never reads project rejection storage")
+  assert.equal(stored.size, beforeFalsySaves, "falsy target never persists")
+  assert.ok(![...stored.values()].flat().some((entry) => entry.pageId === "pu"), "falsy target never writes into a saved project")
 })

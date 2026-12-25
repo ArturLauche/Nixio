@@ -157,8 +157,16 @@ export function createReviewDecisionFlow({
   }
 
   // Reject decision: mark the chosen open rows rejected through the engine and remember the
-  // refusal under the review's pinned origin. Status text and re-render stay with the controller.
+  // refusal under the review's pinned origin. Status text and re-render stay with the controller,
+  // except a cross-project refusal which never reaches the engine or rejection memory (F-10).
   function rejectIds(review, ids) {
+    // Same cross-project refusal as applyReviewChanges: a detached card's Reject button must not
+    // record decisions into a project that is no longer open (F-10).
+    const refusal = reviewApplyRefusal(review, getProjectId())
+    if (refusal) {
+      setStatus(t(refusal.statusKey, refusal.statusParams))
+      return { kind: "refused", refused: true, reason: refusal.reason }
+    }
     const rejected = rejectChanges(review, ids)
     if (!rejected.length) return { kind: "none" }
     rememberDecisions([], rejected, decisionProjectId(review))

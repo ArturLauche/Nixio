@@ -2040,6 +2040,7 @@ export function setupChat({
 
     function rejectIds(ids) {
       const decision = reviewFlow.rejectIds(review, ids)
+      if (decision.refused) return
       if (decision.kind === "none") {
         setStatus(t("agent.review.noneSelected"))
         return
