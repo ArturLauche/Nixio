@@ -80,7 +80,11 @@ Finish line: page-12 three-frame scenario works end-to-end with simulated provid
 | SM-1 | Smoke slice = characterisation test: resolveExecutionBudget + caps (new test file only) | writer-1 | kimi-k3.2-flash/max | MERGED 79d6a80 | swarm/sm1-budget-char | GREEN (test+build+eval+diff-check) |
 | CH-1 | Characterisation: A→B→A switch mid-stream + two conversations in one project (new test file) | writer-1 | kimi-k3.2-flash/max | MERGED f1d2092 | swarm/ch1-switching | GREEN |
 | CH-2 | Characterisation: controller-level cancel mid-SSE + retry-not-repeating-writes (new test file) | writer-2 | kimi-k3.2-flash/max | MERGED 1ecccae | swarm/ch2-cancel-retry | GREEN |
-| CH-3 | Page-12 three-frame acceptance fixture with simulated provider (finish-line scenario) | writer-1 | kimi-k3.2-flash/max | dispatched | swarm/ch3-page12-fixture | pending |
+| CH-3 | Page-12 three-frame acceptance fixture with simulated provider (finish-line scenario) | writer-1 | kimi-k3.2-flash/max | MERGED e7b3d9a | swarm/ch3-page12-fixture | GREEN (incl. coverage gate) |
+| P1-1 | Phase 1: session-store extraction from chat.js (pure src/agent-session.js + thin wiring; setupChat signature unchanged) | writer-1 | kimi-k3.2-flash/max | dispatched | swarm/p1-1-session | pending |
+| P1-6 | Phase 1 parallel lane: agent-tools.js domain split with registry parity (facade signature unchanged; does not touch chat.js) | writer-2 | kimi-k3.2-flash/max | dispatched | swarm/p1-6-tools-split | pending |
+| P1-2..5 | turn coordination → composer/picker → transcript/streaming → review UI extractions (sequential, after P1-1) | queue | — | queued | — | — |
+| P1-7 | F-1+F-2 run-identity & unsaved-project safety fix (contract §2 update + CH-1 test updates in same slice; brief 03.B pre-authorizes) | queue | — | queued (needs contract change review) | — | — |
 
 ## 3. Merge queue history
 
@@ -89,6 +93,24 @@ Finish line: page-12 three-frame scenario works end-to-end with simulated provid
 | 1 | swarm/sm1-budget-char | 79d6a80 | SM-1 smoke: budget characterisation test (new file, 60 ln) | npm test 1787/1740/0/47 ✓, build ✓ 556ms, eval 35/35 ✓, diff-check ✓ | ff to 79d6a80 |
 | 2 | swarm/ch1-switching | f1d2092 | CH-1: project-switch + conversation identity characterisation (new file, 531 ln, 6 tests) | npm test 1793/1746/0/47 ✓, build ✓ 638ms, eval ✓, diff-check ✓ | ff to f1d2092 |
 | 3 | swarm/ch2-cancel-retry | 1ecccae (rebased from d673c45) | CH-2: cancel mid-SSE + retry characterisation (new file, 509 ln, 4 tests) | npm test 1797/1750/0/47 ✓, build ✓ 586ms, eval ✓, diff-check ✓ | ff to 1ecccae |
+| 4 | swarm/ch3-page12-fixture | e7b3d9a | CH-3: page-12 three-frame acceptance fixture (new file, 577 ln, 4 tests) | npm test 1801/1754/0/47 ✓, build ✓ 780ms, eval ✓, coverage ✓ 83.35% vs 25% floor, diff-check ✓ | ff to e7b3d9a |
+
+## 3c. PHASE 0 GATE — PASSED (at e7b3d9a)
+
+- Preflight ✓ (roles/models/machine/repo recorded above), baseline ✓ (1782/1735/47/0),
+  feedback-loop proof ✓ (simulated-provider eval 35/35, eval case, build, Playwright
+  screenshot artifacts/swarm-baseline-1366.png), smoke slice ✓ (SM-1), characterisation ✓
+  (SM-1 budget, CH-1 switching/identity, CH-2 cancel/retry, CH-3 page-12 acceptance
+  fixture), contract freeze ✓ (docs/agent-contracts.md @ b38835c).
+- Suite at gate: **1801 tests, 1754 pass, 47 skip (pre-existing native/benchmark), 0 fail**;
+  build ✓; eval 35/35 ✓; coverage 83.35% vs 25% floor ✓; git diff --check ✓.
+- **Acceptance fixture status (CH-3)**: core finish-line scenario PINNED GREEN on current
+  code — select 3 frames on p12 → send → 3 staged update_box proposals on the correct boxes
+  with old→new word diffs → reject 1, apply exactly 2 with one click (below confirm
+  threshold 20) → exactly 1 checkpoint → one undo restores exactly those 2 → page switch
+  before apply does NOT retarget (apply resolves by change.pageId). Gaps pinned as
+  DELIBERATE CHANGE: no overflow display/"Not checked" marker in review card; turn target
+  shows page + frame count but not frame ids/model (F-7, F-8 below).
 
 Merge-queue mechanics note: slice branches are rebased onto the integration head after the
 writer's worktree is removed (task terminal, tree clean); rebases so far were conflict-free
@@ -122,12 +144,34 @@ deletions, no existing file touched, no test.skip/todo/only, no goldens weakened
 - **F-6**: aborted turns persist no partial assistant output to session history
   (saveTurnSession only on success, chat.js:2996); partial steps live only in replay record
   + review card. Pinned CH-2.
+- **F-7**: review card computes no overflow/fit on staged text and shows no "Not checked"
+  marker (overflow measurement exists only in read tools inspect_layout/list_boxes via
+  canvas 2d). Pinned CH-3 :415. Target §10: show overflow incl. still-overflowing part, or
+  "Not checked".
+- **F-8**: turn target bar shows page label + "N frames selected" count only — not which
+  frame ids, not the model (model rides on composer controls/request URL). Pinned CH-3 :377.
+  Target §10/04.5: sender clearly sees which frames, which model, which scope.
 
 Smoke slice verdict: PIPELINE PROVEN. Brief format, worktree isolation, writer model
 (kimi-k3.2-flash, thought_level=max, mode=fullAccess — verified in delegate result), commit,
 handoff format (≤30 lines, exact commands + exit codes), merge queue, and integration gate
 all worked end to end on the first slice. Writer stayed inside owned paths (verified by diff
 review: 1 new file, no existing file touched, no goldens weakened).
+
+### Feedback-loop proof (Phase 0 harness proof, all four kinds executed)
+
+- Simulated-provider fixture: `npm run eval:agent` runs the real harness against
+  createSimulatedProvider — 35/35 cases passed (baseline and re-verified at every gate).
+- One eval case: included in the 35/35 run above (e.g. openai-agent-duplicate-call-id-guard).
+- One build: `npm run build` exit 0 (556-638ms across gate runs).
+- One Playwright screenshot: chromium installed via `npx playwright install chromium`
+  (chromium-1255); built app served via `vite preview` on port 4199; headless capture at
+  1366×768 produced artifacts/swarm-baseline-1366.png (110 KB, title "Nixio — Biên tập trang
+  truyện", body 55822 chars — real render verified by eye: project panel, canvas, welcome
+  screen, status bar all present). Screenshot script was temp-only, removed after capture;
+  artifacts/ is gitignored. NOTE: visual-baseline comparison gate needs Node 24 per
+  test/visual/config.json canonical env (we have Node 22) — baseline comparison not run;
+  ad-hoc screenshot proof only.
 
 ## 3a. Contract freeze
 
