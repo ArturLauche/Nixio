@@ -4,6 +4,26 @@ System of record for the swarm run. Updated after every merge and at least every
 Orchestrator: Mistral Vibe / mistral-5-0-flash (thinking=max, mode=auto-approve, runtimeMode=full-access).
 Integration branch: `feat/agent-workspace-refactor` (== main @ f5ddae8 at run start).
 
+### Thread 2 takeover record (2026-12-25T11:45Z)
+
+- Thread 2 (this thread) took over from thread 1 (mcp:63ff1b2d-4c17-40df-88e5-a99dee63be4d) per the
+  §7 hand-off seed. Verified before dispatching: head `54c1884`, working tree clean, on branch
+  `feat/agent-workspace-refactor-2` (same SHA as `feat/agent-workspace-refactor` at takeover).
+- Thread 2 integrates on `feat/agent-workspace-refactor-2` in its own worktree;
+  `feat/agent-workspace-refactor` is fast-forwarded to the same SHA at each phase gate
+  (it stays checked out in thread 1's worktree). Nothing pushed; no PR; local only.
+- Writer model re-verified against the live catalog at takeover: `acpRegistry_codebuddy_code` /
+  `kimi-k3.2-flash` (thought_level=max, mode=fullAccess) and `opencode` / `opencode/hy4-flash-free`
+  (variant=high) both canRunChild=true. No quota events since run start.
+- Artur's standing decisions for this thread (already made, not re-asked):
+  1. P1-7 approved (F-1 identity fix): unsaved-project history must NOT leak into the destination
+     project; contract §2 update + test updates in the SAME slice, as thread 1 scoped it (F-1+F-2).
+  2. Then P1-2..P1-5 sequential chat.js extractions, then Phase 2 dock slices, then Phase 3
+     independent verification + Hy review, per §7.
+  3. Muse checks every 30 min; outcome-based status in this file; escalate only Artur-level decisions
+     (Muse provider is disabled in this environment — escalations go to the user directly in-thread).
+  4. No push, no PR, no merge to main without Artur's separate approval.
+
 ## 0. Preflight record (measured, not assumed)
 
 ### Roles / models / effort (verified via orchestrator_capabilities live catalog)
@@ -84,7 +104,7 @@ Finish line: page-12 three-frame scenario works end-to-end with simulated provid
 | P1-1 | Phase 1: session-store extraction from chat.js (pure src/agent-session.js + thin wiring; setupChat signature unchanged) | writer-1 | kimi-k3.2-flash/max | MERGED 8f484ba | swarm/p1-1-session | GREEN |
 | P1-6 | Phase 1 parallel lane: agent-tools.js domain split with registry parity (facade signature unchanged; does not touch chat.js) | writer-2 | kimi-k3.2-flash/max | MERGED b32841f | swarm/p1-6-tools-split | GREEN |
 | P1-2..5 | turn coordination → composer/picker → transcript/streaming → review UI extractions (sequential, after P1-1) | queue | — | queued | — | — |
-| P1-7 | F-1+F-2 run-identity & unsaved-project safety fix (contract §2 update + CH-1 test updates in same slice; brief 03.B pre-authorizes) | queue | — | queued (needs contract change review) | — | — |
+| P1-7 | F-1+F-2 run-identity & unsaved-project safety fix (contract §2 update + pin-test updates in same slice; brief 03.B pre-authorizes; Artur approved 2026-12-25) | writer-p1-7 | kimi-k3.2-flash/max | DISPATCHED (thread 2) | swarm/p1-7-identity (planned) | pending handoff |
 
 ## 3. Merge queue history
 
@@ -205,16 +225,19 @@ review: 1 new file, no existing file touched, no goldens weakened).
 (None. No quota events, no fallback switches, no wrong-model incidents, no resource
 incidents; writer concurrency held at the machine cap of 2 throughout.)
 
-## 7. Hand-off seed for the next orchestrator thread (context budget reached)
+## 7. Hand-off seed for the next orchestrator thread (updated by thread 2 at takeover)
 
-Current head: b32841f on feat/agent-workspace-refactor (local only — nothing pushed, no PR
-opened, per hard rules). Next actions in dependency order:
-1. P1-7 (highest priority): F-1 + F-2 run-identity & unsaved-project safety. Requires
-   docs/agent-contracts.md §2 update + updates to the two F-1 pin tests in
-   test/agent-session.test.js and test/chat-controller-switching.test.js (:499) IN THE SAME
-   SLICE. Brief 03.B pre-authorizes the direction ("do not share history between two
+Current head: 54c1884 + thread-2 state commits on feat/agent-workspace-refactor-2 (local only —
+nothing pushed, no PR opened, per hard rules). Thread 2 took over at 2026-12-25T11:45Z (see takeover
+record at top). Next actions in dependency order:
+1. P1-7 (highest priority, Artur-approved): F-1 + F-2 run-identity & unsaved-project safety —
+   DISPATCHED by thread 2 to writer-p1-7 (kimi-k3.2-flash/max, branch swarm/p1-7-identity).
+   Requires docs/agent-contracts.md §2 update + updates to the F-1/F-2 pin tests in
+   test/agent-session.test.js (:128) and test/chat-controller-switching.test.js (:383, :474, :499)
+   IN THE SAME SLICE. Brief 03.B pre-authorizes the direction ("do not share history between two
    unsaved projects"; per-conversation discriminator + versioned migration). F-1 was
-   flagged to the user as a data-integrity escalation (Muse provider disabled here).
+   flagged to the user as a data-integrity escalation (Muse provider disabled here); Artur
+   approved the fix on 2026-12-25. Awaiting writer handoff at the time of this update.
 2. P1-2..P1-5: sequential chat.js extractions (turn coordination → composer/picker →
    transcript/streaming → change-review UI), one writer at a time on chat.js; briefs follow
    the P1-1 template (see merge #5). P1-1's session store API is the seam to build on.
