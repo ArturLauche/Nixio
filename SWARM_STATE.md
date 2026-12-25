@@ -77,11 +77,31 @@ Finish line: page-12 three-frame scenario works end-to-end with simulated provid
 | S-A | Scout: harness flow map | scout-a | mistral-5-0-flash/high | completed | — | read-only handoff received |
 | S-B | Scout: test inventory | scout-b | mistral-5-0-flash/high | completed | — | read-only handoff received |
 | S-C | Scout: UI audit | scout-c | mistral-5-0-flash/high | completed | — | read-only handoff received |
-| SM-1 | Smoke slice = characterisation test: resolveExecutionBudget + caps (new test file only) | writer-1 | kimi-k3.2-flash/max | dispatched | swarm/sm1-budget-char | pending |
+| SM-1 | Smoke slice = characterisation test: resolveExecutionBudget + caps (new test file only) | writer-1 | kimi-k3.2-flash/max | MERGED 79d6a80 | swarm/sm1-budget-char | GREEN (test+build+eval+diff-check) |
+| CH-1 | Characterisation: A→B→A switch mid-stream + two conversations in one project (new test file) | writer-1 | kimi-k3.2-flash/max | dispatched | swarm/ch1-switching | pending |
+| CH-2 | Characterisation: controller-level cancel mid-SSE + retry-not-repeating-writes (new test file) | writer-2 | kimi-k3.2-flash/max | dispatched | swarm/ch2-cancel-retry | pending |
+| CH-3 | Page-12 three-frame acceptance fixture with simulated provider (finish-line scenario) | next free writer | kimi-k3.2-flash/max | queued (after CH-1/CH-2 slot frees) | — | pending |
 
-## 3. Merge queue
+## 3. Merge queue history
 
-(empty — nothing integrated yet)
+| # | Branch | SHA | Slice | Gate result | Merged at |
+|---|---|---|---|---|---|
+| 1 | swarm/sm1-budget-char | 79d6a80 | SM-1 smoke: budget characterisation test (new file, 60 ln) | npm test 1787/1740/0/47 ✓, build ✓ 556ms, eval 35/35 ✓, diff-check ✓ | ff to 79d6a80 |
+
+Smoke slice verdict: PIPELINE PROVEN. Brief format, worktree isolation, writer model
+(kimi-k3.2-flash, thought_level=max, mode=fullAccess — verified in delegate result), commit,
+handoff format (≤30 lines, exact commands + exit codes), merge queue, and integration gate
+all worked end to end on the first slice. Writer stayed inside owned paths (verified by diff
+review: 1 new file, no existing file touched, no goldens weakened).
+
+## 3a. Contract freeze
+
+- docs/agent-contracts.md committed (orchestrator-owned): module boundaries, run identity
+  (incl. conversationId gap + mandated target), event contract (all event types + status
+  vocabularies + error codes), tool metadata schema, mode contract, budget contract,
+  cancellation contract, review contract, provider/secrets boundaries, acceptance fixture
+  definition. All constants verified against source at f5ddae8.
+- Frozen BEFORE the characterisation wave and all Phase 1 consumer work.
 
 ## 4. Decisions / deferred side quests
 
