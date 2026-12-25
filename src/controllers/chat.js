@@ -37,8 +37,8 @@ import { setupToolManager } from "./tool-manager.js"
 import { createAgentSession } from "../agent-session.js"
 import { createAgentTurn } from "../agent-turn.js"
 import { frameListLabel, modelLabel, selectedFrameNumbers } from "../agent-turn-target.js"
-import { agentModes, agentModeOptions, createAgentComposer } from "../agent-composer.js"
-import { createStreamPreview, createTailFollower, nextHistoryIndex, planEditResend, planPersistedSession, planRestoredTodos } from "../agent-transcript.js"
+import { agentModes, agentModeOptions, createAgentComposer, planEmptySuggestions } from "../agent-composer.js"
+import { createStreamPreview, createTailFollower, nextHistoryIndex, planEditResend, planPersistedSession, planProgressLine, planRestoredTodos } from "../agent-transcript.js"
 import {
   acceptAllTargetIds,
   createAiApplyLog,
@@ -192,6 +192,13 @@ export function setupChat({
   const sendBtn = byId("chat-send")
   const stopBtn = byId("chat-stop")
   const statusEl = byId("chat-status")
+  const progressEl = byId("chat-progress")
+  const progressSummaryEl = byId("chat-progress-summary")
+  const progressBodyEl = byId("chat-progress-body")
+  const suggestionsEl = byId("chat-suggestions")
+  const composerMoreBtn = byId("chat-composer-more-btn")
+  const composerMoreMenu = byId("chat-composer-more-menu")
+  if (composerMoreMenu) composerMoreMenu.hidden = true
   const contextMeterEl = byId("chat-context-meter")
   const statsEl = byId("chat-stats")
   const attachmentsEl = byId("chat-attachments")
@@ -251,6 +258,102 @@ export function setupChat({
     statusEl.textContent = text
   }
 
+  // Catalogue text that stays silent while its key is uncommitted: t() falls back to the key
+  // itself for missing entries, and a raw key must never reach the screen. The orchestrator
+  // commits the new strings right after this slice merges; until then the affected UI simply
+  // shows nothing extra instead of key strings.
+  function catalogueText(key, params) {
+    const text = t(key, params)
+    return text === key ? "" : text
+  }
+
+  // P2-3 dock slice 3: one expandable progress line in the status row while a run is active.
+  // The pure plan (headline segment counts + the consecutive-read grouping) lives in
+  // agent-transcript.js (planProgressLine, which reuses groupTimelineTools); this closure only
+  // renders it. #chat-status keeps its plain-text role untouched — existing pins assert its exact
+  // strings — so the line adds the grouped run summary instead of replacing the status text.
+  // No percentage is shown: the harness emits no percent-complete signal and none is fabricated.
+  let progressModel = null
+
+  function progressRow(tool) {
+    const row = element("div", "agent-progress-row")
+    row.dataset.state = String(tool?.status ?? "")
+    const name = element("span", "agent-progress-name", toolLabel(String(tool?.name ?? "")))
+    name.title = String(tool?.name ?? "")
+    row.append(name, element("span", "agent-progress-status", stepStatusText(tool ?? {})))
+    const time = formatDuration(tool?.durationMs)
+    if (time) row.append(element("span", "agent-progress-time", time))
+    const warnings = Array.isArray(tool?.warnings) ? tool.warnings : []
+    if (warnings.length) {
+      const warn = element("span", "agent-progress-warn", "!")
+      warn.title = warnings.map(warningText).join(" · ")
+      row.append(warn)
+    }
+    const source = String(tool?.summary || tool?.error || "")
+    if (source) row.append(element("span", "agent-progress-source", compactText(source, 96)))
+    if (tool?.args && typeof tool.args === "object" && Object.keys(tool.args).length) {
+      const params = element("span", "agent-progress-params", compactText(JSON.stringify(tool.args), 96))
+      params.title = t("agent.step.args")
+      row.append(params)
+    }
+    return row
+  }
+
+  function renderProgressLine() {
+    if (!progressEl || !progressSummaryEl || !progressBodyEl) return
+    const plan = progressModel
+    if (!plan || !turns.isActive()) {
+      progressEl.hidden = true
+      return
+    }
+    const segments = []
+    // Existing catalogue keys are reused where their semantics match (read group, error count,
+    // running tool); uncommitted new keys stay silent via catalogueText instead of showing raw keys.
+    const push = (key, params) => {
+      const text = catalogueText(key, params)
+      if (text) segments.push(text)
+    }
+    if (plan.reads) push("agent.step.readGroup", { count: plan.reads })
+    if (plan.writes) push("agent.progress.writes", { count: plan.writes })
+    if (plan.errors) push("agent.timeline.errors", { count: plan.errors })
+    if (plan.questions) push("agent.progress.questions", { count: plan.questions })
+    if (plan.running) push("agent.status.tool", { tool: toolLabel(plan.running.name) })
+    // The summary text rides in its own span so the global details>summary flex rule keeps the
+    // disclosure chevron at the row end while the text ellipsizes (the .agent-step-head pattern).
+    progressSummaryEl.replaceChildren(element("span", "agent-progress-text", segments.join(" · ")))
+    // Expanded body: consecutive eligible reads cluster into one row (the same grouping the
+    // transcript timeline uses); writes, errors and questions stay individual rows with their
+    // duration, source, warnings and parameters visible.
+    const rows = []
+    for (const item of plan.items) {
+      if (item.kind === "group") {
+        const cluster = element("details", "agent-progress-cluster")
+        cluster.append(element("summary", "agent-progress-cluster-head", t("agent.step.readGroup", { count: item.tools.length })))
+        const inner = element("div", "agent-progress-rows")
+        for (const tool of item.tools) inner.append(progressRow(tool))
+        cluster.append(inner)
+        rows.push(cluster)
+      } else {
+        rows.push(progressRow(item.tool))
+      }
+    }
+    progressBodyEl.replaceChildren(...rows)
+    progressEl.hidden = !segments.length && !rows.length
+  }
+
+  const progressLine = {
+    update(model) {
+      progressModel = planProgressLine(model?.tools ?? [])
+      renderProgressLine()
+    },
+    reset() {
+      progressModel = null
+      if (progressEl) progressEl.hidden = true
+      if (progressSummaryEl) progressSummaryEl.textContent = ""
+      if (progressBodyEl) progressBodyEl.replaceChildren()
+    },
+  }
+
   function syncBusyControls() {
     const busy = turns.isActive()
     panel.setAttribute("aria-busy", busy ? "true" : "false")
@@ -264,6 +367,7 @@ export function setupChat({
     if (moreBtn) moreBtn.disabled = busy
     if (modelPickerBtn) modelPickerBtn.disabled = busy
     if (composerEffort) composerEffort.disabled = busy
+    if (composerMoreBtn) composerMoreBtn.disabled = busy
     for (const chip of chipButtons) chip.disabled = busy
     stopBtn.disabled = false
     stopBtn.hidden = !busy
@@ -273,6 +377,10 @@ export function setupChat({
       closeSlashMenu()
       closeModelPopover()
       closeMoreMenu()
+      closeComposerMoreMenu()
+    } else {
+      // The progress line lives only while a run is active; settlement hides and clears it.
+      progressLine.reset()
     }
   }
 
@@ -771,6 +879,7 @@ export function setupChat({
   function refreshContext() {
     setTarget(targetEl, editorTarget())
     targetEl.setAttribute("aria-label", t("agent.target.label"))
+    renderSuggestions()
   }
 
   function toolTarget(args) {
@@ -1044,6 +1153,47 @@ export function setupChat({
       input.focus()
       syncMentionMenu()
     }
+  }
+
+  // ---- Composer overflow menu (P2-3 dock slice 3) ---------------------------------------------
+  // The final row keeps only mode, model, effort and Send/Stop; the detailed configuration
+  // (attach-context shortcut, fallback model select) stays behind this menu, keyboard-reachable
+  // like the header's more menu: the button toggles it, Escape closes it, and opening moves focus
+  // to the first enabled item.
+  function closeComposerMoreMenu() {
+    if (!composerMoreMenu) return
+    composerMoreMenu.hidden = true
+    composerMoreBtn?.setAttribute("aria-expanded", "false")
+  }
+
+  if (composerMoreBtn && composerMoreMenu) {
+    composerMoreBtn.onclick = () => {
+      if (turns.isActive()) {
+        reportBusy()
+        return
+      }
+      const nextOpen = composerMoreMenu.hidden
+      closeMentionMenu()
+      closeSlashMenu()
+      closeModelPopover()
+      closeMoreMenu()
+      closeHistoryMenu()
+      composerMoreMenu.hidden = !nextOpen
+      composerMoreBtn.setAttribute("aria-expanded", String(nextOpen))
+      if (nextOpen) composerMoreMenu.querySelector?.("button:not(:disabled)")?.focus()
+    }
+  }
+
+  // New-key labels resolve through the catalogue once the orchestrator has committed the strings;
+  // until then the static Vietnamese markup label stays (catalogueText stays silent for
+  // uncommitted keys rather than writing a raw key over the markup label).
+  function applyComposerMoreLabel() {
+    if (!composerMoreBtn) return
+    const label = catalogueText("agent.composer.more")
+    if (!label) return
+    composerMoreBtn.setAttribute("aria-label", label)
+    composerMoreBtn.title = label
+    composerMoreMenu?.setAttribute("aria-label", label)
   }
 
   // ---- Slash command autocomplete ------------------------------------------------------------
@@ -2303,11 +2453,66 @@ export function setupChat({
     return false
   }
 
+  // P2-3 dock slice 3: the empty state offers at most three suggestions that depend on the real
+  // selection (pure plan in agent-composer.js, planEmptySuggestions). Choosing one fills the
+  // composer — it never sends — so the user can edit before sending. With no page open or no
+  // model configured, a guidance pointer replaces suggestions that could not run.
+  function renderSuggestions() {
+    if (!suggestionsEl) return
+    const page = selectedPage?.() ?? null
+    const boxes = Array.isArray(page?.boxes) ? page.boxes : []
+    const selectedCount = boxes.filter((box) => state.selectedBoxIds?.has?.(box.id) || state.boxId === box.id).length
+    const plan = planEmptySuggestions({
+      hasPage: Boolean(page),
+      selectedCount,
+      modelCount: cachedModelOptions.length,
+    })
+    const nodes = []
+    if (plan.guidance === "settings") {
+      const missing = catalogueText("agent.empty.configMissing")
+      if (missing) nodes.push(element("p", "agent-suggestion-guidance", missing))
+      const settingsBtn = element("button", "agent-suggestion", t("agent.settings"))
+      settingsBtn.type = "button"
+      settingsBtn.onclick = () => {
+        if (turns.isActive()) return reportBusy()
+        openSettingsBtn?.click?.()
+      }
+      nodes.push(settingsBtn)
+    } else if (plan.guidance === "openPage") {
+      const openPage = catalogueText("agent.empty.openPage")
+      if (openPage) nodes.push(element("p", "agent-suggestion-guidance", openPage))
+    }
+    for (const suggestion of plan.suggestions) {
+      const label = catalogueText(suggestion.labelKey, suggestion.params)
+      // An uncommitted key stays silent rather than showing a raw key on screen.
+      if (!label) continue
+      const button = element("button", "agent-suggestion", label)
+      button.type = "button"
+      button.dataset.suggestion = suggestion.id
+      button.onclick = () => {
+        if (turns.isActive()) {
+          reportBusy()
+          return
+        }
+        const prompt = catalogueText(suggestion.promptKey, suggestion.params)
+        // Never fill (let alone send) a raw key while the catalogue entry is uncommitted.
+        if (!prompt) return
+        input.value = prompt
+        autoGrow()
+        input.focus()
+        input.setSelectionRange?.(input.value.length, input.value.length)
+      }
+      nodes.push(button)
+    }
+    suggestionsEl.replaceChildren(...nodes)
+  }
+
   function renderWelcome() {
     messagesEl.replaceChildren()
     restoredTodosView = null
     if (emptyEl) emptyEl.hidden = false
     if (emptyIntro) emptyIntro.textContent = t("agent.empty.intro")
+    renderSuggestions()
     if (statsEl) {
       statsEl.hidden = true
       statsEl.textContent = ""
@@ -2491,6 +2696,7 @@ export function setupChat({
       closeModelPopover()
       closeHistoryMenu()
       closeMoreMenu()
+      closeComposerMoreMenu()
       if (panelHasFocus()) toggleBtn.focus()
     }
   }
@@ -2515,6 +2721,11 @@ export function setupChat({
     if (historyMenu && !historyMenu.hidden) {
       closeHistoryMenu()
       historyBtn?.focus()
+      return
+    }
+    if (composerMoreMenu && !composerMoreMenu.hidden) {
+      closeComposerMoreMenu()
+      composerMoreBtn?.focus()
       return
     }
     if (configDrawer?.open) {
@@ -2963,6 +3174,9 @@ export function setupChat({
         recorder,
         onEvent(event) {
           timeline.apply(event)
+          // P2-3: the status-row progress line follows the same timeline model; stream deltas are
+          // skipped because they change no tool row (they would only re-render the same line).
+          if (event.type !== "delta") progressLine.update(timeline.model)
           if (event.type === "step") {
             stream.clear()
             setStatus(t("agent.status.step", { step: event.step, max: event.maxSteps }))
@@ -3174,6 +3388,7 @@ export function setupChat({
   setMode(composer.getMode(), { persist: false })
   syncBusyControls()
   refreshContext()
+  applyComposerMoreLabel()
 
   return {
     readSearchConfig,
@@ -3216,6 +3431,7 @@ export function setupChat({
       setMode(composer.getMode(), { persist: false })
       syncBusyControls()
       syncComposerEffort()
+      applyComposerMoreLabel()
       toolManager.refresh()
     },
     getActiveSkill: () => composer.activeSkill(skillSelect?.value),

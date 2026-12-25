@@ -38,6 +38,41 @@ import { supportsReasoningEffort } from "./reasoning-effort.js"
 export const agentModes = Object.freeze(["ask", "edit", "agent", "plan"])
 
 /**
+ * Empty-state suggestion plan (swarm P2-3 dock slice 3): at most three suggestions that depend on
+ * the real selection, or a single guidance pointer when the composer cannot act yet.
+ *
+ * - No model selectable anywhere (`modelCount` 0) → "settings": lead to Agent settings, because no
+ *   paid call can leave without a listed model.
+ * - No page open → "openPage": guide to open a page; nothing context-dependent can be suggested.
+ * - Otherwise up to three fill-the-composer suggestions: the selected frames first ("Shorten N
+ *   lines" — only when a selection exists), then the page-level checks. Choosing one fills the
+ *   request into the composer so the user can edit before sending; nothing here sends.
+ *
+ * Pure: catalogue keys and params only — the controller translates and renders. Key strings are
+ * returned as-is so a missing catalogue entry is detectable by the caller (t() falls back to the
+ * key itself until the orchestrator commits the strings).
+ */
+export function planEmptySuggestions({ hasPage = false, selectedCount = 0, modelCount = 0 } = {}) {
+  if (!(modelCount > 0)) return { guidance: "settings", suggestions: [] }
+  if (!hasPage) return { guidance: "openPage", suggestions: [] }
+  const suggestions = []
+  if (selectedCount > 0) {
+    suggestions.push({
+      id: "shorten",
+      labelKey: "agent.suggest.shortenSelected",
+      promptKey: "agent.suggest.shortenSelectedPrompt",
+      params: { count: selectedCount },
+    })
+  }
+  suggestions.push({ id: "glossary", labelKey: "agent.suggest.glossary", promptKey: "agent.suggest.glossaryPrompt", params: {} })
+  suggestions.push({ id: "overflow", labelKey: "learn.promptOverflow", promptKey: "learn.promptOverflow", params: {} })
+  if (!(selectedCount > 0)) {
+    suggestions.push({ id: "untranslated", labelKey: "learn.promptUntranslated", promptKey: "learn.promptUntranslated", params: {} })
+  }
+  return { guidance: null, suggestions: suggestions.slice(0, 3) }
+}
+
+/**
  * Harness options of each composer mode. Ask is read-only, Edit may write but only inside the
  * scope its context chips resolve to, Agent runs the full multi-step tool loop, and Plan surveys
  * read-only and proposes a plan that needs approval before anything executes.

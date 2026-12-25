@@ -1,4 +1,5 @@
 import { stripContextBlock } from "./agent-mentions.js"
+import { groupTimelineTools } from "./agent-timeline.js"
 
 /**
  * Pure transcript/streaming state for the agent panel (extracted from src/controllers/chat.js,
@@ -243,4 +244,51 @@ export function planEditResend(history, historyIndex, initialText) {
  */
 export function planRestoredTodos(todos) {
   return { replace: true, todos: Array.isArray(todos) && todos.length ? todos : null }
+}
+
+/**
+ * Progress-line render model for the status row during a run (swarm P2-3 dock slice 3).
+ *
+ * One expandable line instead of one anonymous row per tool call: consecutive eligible read tools
+ * fold into a single read count and, in the expanded body, into one cluster — the grouping itself
+ * is `groupTimelineTools` from agent-timeline.js, so the progress line can never disagree with the
+ * transcript timeline about what counts as a groupable read. Writes, errors and questions never
+ * fold: they keep their own headline segments and their own expanded rows. Nothing here invents
+ * progress — a segment exists only because a matching tool row exists, and no percentage is
+ * fabricated (the harness emits no percent-complete signal).
+ *
+ * The read eligibility predicate mirrors `groupTimelineTools` (completed, read-only, no warnings,
+ * no approval) and must stay in sync with it; it is restated here only for the headline count,
+ * which totals eligible reads across runs while the expanded body clusters consecutive ones.
+ *
+ * Returns null when there are no tool rows yet, so the controller keeps the line hidden.
+ */
+export function planProgressLine(tools = []) {
+  const list = (Array.isArray(tools) ? tools : []).filter((tool) => tool && typeof tool === "object")
+  if (!list.length) return null
+  const eligibleRead = (tool) => tool.status === "ok"
+    && tool.category === "read"
+    && !(tool.warnings?.length)
+    && !tool.approvalRequired
+  let reads = 0
+  let writes = 0
+  let errors = 0
+  let questions = 0
+  let running = null
+  for (const tool of list) {
+    if (eligibleRead(tool)) reads += 1
+    if (tool.category === "write") writes += 1
+    if (tool.status === "error" || tool.status === "denied" || tool.status === "timed_out") errors += 1
+    if (tool.name === "ask_user") questions += 1
+    // Parallel calls can run several tools at once; the headline names the most recent one.
+    if (tool.status === "running" || tool.status === "pending") running = tool
+  }
+  return {
+    reads,
+    writes,
+    errors,
+    questions,
+    running: running ? { id: String(running.id ?? ""), name: String(running.name ?? "") } : null,
+    items: groupTimelineTools(list),
+  }
 }
