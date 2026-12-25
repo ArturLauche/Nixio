@@ -24,7 +24,6 @@ import {
   explainNoChanges,
   groupChangesByPage,
   rejectChanges,
-  reviewActionLabel,
   reviewNeedsConfirmation,
   textChangeOf,
 } from "../agent-review.js"
@@ -39,6 +38,21 @@ import { createAgentSession } from "../agent-session.js"
 import { createAgentTurn } from "../agent-turn.js"
 import { agentModes, agentModeOptions, createAgentComposer } from "../agent-composer.js"
 import { createStreamPreview, createTailFollower, nextHistoryIndex, planEditResend, planPersistedSession, planRestoredTodos } from "../agent-transcript.js"
+import {
+  acceptAllTargetIds,
+  createAiApplyLog,
+  createAppliedBatchLog,
+  createReviewDecisionFlow,
+  initialRowCheckState,
+  isUndoableApply,
+  planAcceptIds,
+  refreshedRowDecision,
+  reviewAffordanceDecision,
+  reviewBadgeDecision,
+  reviewCardStateDecision,
+  selectedOpenChanges,
+  undoBatchRefusal,
+} from "../agent-review-ui.js"
 import { pageLayers } from "../layers.js"
 import { PROVIDER_BRIDGE_CODES, providerCredentialsInMain } from "../provider-bridge.js"
 import { providerLabel, resolveProvider } from "../provider-registry.js"
@@ -1358,24 +1372,11 @@ export function setupChat({
 
   let turnBeforeSnapshot = null
   let turnCheckpointRecorded = false
-  // Applied AI batches across review cards, newest last. The agent's undo tool goes through the same
-  // token-checked path as the card's Undo button, so it refuses once anything else was edited; once
-  // the newest batch is undone, the one applied before it becomes the next candidate.
-  const aiApplies = []
-  function rememberAiApply(entry) {
-    aiApplies.push(entry)
-  }
-  function forgetAiApply(batch) {
-    const index = aiApplies.findIndex((entry) => entry.batch === batch)
-    if (index >= 0) aiApplies.splice(index, 1)
-  }
-  function undoLatestAiApply() {
-    const latest = aiApplies.at(-1)
-    if (!latest) return { ok: false, reason: "NOTHING_TO_UNDO" }
-    if (!latest.undo()) return { ok: false, reason: "UNDO_REFUSED" }
-    forgetAiApply(latest.batch)
-    return { ok: true, count: latest.count }
-  }
+  // Applied AI batches across review cards, newest last; the list and its undo-latest decision live
+  // in the pure review-UI module (src/agent-review-ui.js). The agent's undo tool goes through the
+  // same token-checked path as the card's Undo button, so it refuses once anything else was edited;
+  // once the newest batch is undone, the one applied before it becomes the next candidate.
+  const aiApplies = createAiApplyLog()
   // One AI turn is one named action: every tool edit inside the turn lands on the same entry, so
   // the timeline shows the turn instead of one anonymous row per tool call.
   const AI_TURN_META = { label: "Chỉnh sửa từ Trợ lý AI", kind: "ai" }
@@ -1406,41 +1407,25 @@ export function setupChat({
 
   // ---- Change review -------------------------------------------------------------------------
 
-  function rememberDecisions(applied, rejected, projectId) {
-    session.recordDecisions(applied, rejected, projectId)
-  }
-
-  // Applies the changes the user picked as ONE named history action, and remembers what was
-  // refused so a later turn cannot quietly propose the same thing again.
-  function applyReviewChanges(review, ids, { rejectOthers = true } = {}) {
-    // A review callback can outlive its project (detached card DOM or unnotified projectId change).
-    // Refuse before touching pages, form state or rejection memory; switching back re-enables it.
-    if (review && review.projectId !== state.projectId) {
-      const openCount = review.changes?.filter((change) => change.status !== "applied" && change.status !== "rejected").length ?? 0
-      setStatus(t("agent.review.conflicts", { count: openCount || review.changes?.length || 0 }))
-      return { applied: [], rejected: [], conflicted: [], refused: true, reason: "PROJECT_MISMATCH" }
-    }
-    if (projectBusy?.()) {
-      reportBusy()
-      return { applied: [], rejected: [], conflicted: [] }
-    }
-    commitLiveForm?.()
-    const before = editorSnapshot?.() ?? null
-    const outcome = applyAcceptedChanges({
-      pages: state.pages,
-      session: review,
-      ids,
-      glossaryField: byId("translation-glossary"),
-      rejectOthers,
-      projectId: review?.projectId ?? null,
-    })
-    if (outcome.applied.length) {
-      outcome.actionToken = checkpoint(before, { label: reviewActionLabel(outcome.applied, outcome.rejected), kind: "ai" })
-      render?.()
-    }
-    rememberDecisions(outcome.applied, outcome.rejected, review?.projectId ?? null)
-    return outcome
-  }
+  // The accept/reject/apply decision flow — the F-9 cross-project refusal before any side effect,
+  // the busy refusal, one checkpoint per successful apply batch, and the pinned origin projectId
+  // every decision is recorded under — lives in the pure review-UI module; this wires its effects.
+  const reviewFlow = createReviewDecisionFlow({
+    getProjectId: () => state.projectId,
+    isBusy: () => projectBusy?.(),
+    onBusy: () => reportBusy(),
+    commitLiveForm: () => commitLiveForm?.(),
+    takeSnapshot: () => editorSnapshot?.() ?? null,
+    getPages: () => state.pages,
+    getGlossaryField: () => byId("translation-glossary"),
+    setStatus: (message) => setStatus(message),
+    t,
+    checkpoint,
+    render: () => render?.(),
+    recordDecisions: (applied, rejected, projectId) => session.recordDecisions(applied, rejected, projectId),
+    applyChanges: (args) => applyAcceptedChanges(args),
+    rejectChanges: (review, ids) => rejectChanges(review, ids),
+  })
 
   // Focuses the box a change belongs to, through the editor's own selection path when provided.
   function revealChange(change) {
@@ -1526,8 +1511,9 @@ export function setupChat({
       const [page] = clonePagesForDraft([preview.page])
       previewReview({ ...preview, page, target })
     }
-    const isOpen = (change) => change?.status === "pending" || change?.status === "accepted"
-    const selectedChanges = (changes) => changes.filter((change) => isOpen(change) && rows.get(change.id)?.checkbox.checked)
+    // Which rows a bulk action targets — the open rows the user still has ticked (pure decision in
+    // src/agent-review-ui.js); the checkbox lookup stays here with the DOM.
+    const selectedChanges = (changes) => selectedOpenChanges(changes, (change) => rows.get(change.id)?.checkbox.checked)
     for (const group of groupChangesByPage(review.changes)) {
       const section = element("section", "agent-review-group")
       const groupHead = element("div", "agent-review-group-head")
@@ -1555,8 +1541,9 @@ export function setupChat({
         row.dataset.kind = change.kind
         const checkbox = element("input", "chat-review-check")
         checkbox.type = "checkbox"
-        checkbox.checked = change.status !== "rejected" && !change.blocked
-        checkbox.disabled = change.status === "applied"
+        const initialCheck = initialRowCheckState(change)
+        checkbox.checked = initialCheck.checked
+        checkbox.disabled = initialCheck.disabled
         checkbox.addEventListener("change", () => refresh())
         const changeLabel = change.queuedDialogue
           ? t("agent.review.placeDialogue", { text: compactText(change.boxText, 72) })
@@ -1622,36 +1609,40 @@ export function setupChat({
     for (const button of [...bulkButtons, undoBtn, retryBtn]) button.type = "button"
     actions.append(acceptAllBtn, applyBtn, rejectSelectedBtn, rejectAllBtn, undoBtn, retryBtn)
 
-    // Each apply is one history entry; undo walks them back newest first.
-    const appliedBatches = []
+    // Each apply is one history entry; undo walks them back newest first. The card's own undo stack
+    // lives in the pure review-UI module.
+    const batchLog = createAppliedBatchLog()
 
     const refresh = () => {
       const focused = document.activeElement
       const next = review.summary()
       title.textContent = t("agent.review.title", { count: next.total })
-      if (card.dataset.state === "undone" && !next.applied) badge.textContent = t("agent.review.badge.undone")
-      else if (next.pending) badge.textContent = t("agent.review.badge.pending", { count: next.pending })
-      else if (next.applied && !next.rejected) badge.textContent = t("agent.review.badge.applied", { count: next.applied })
-      else badge.textContent = t("agent.review.badge.mixed", { applied: next.applied, rejected: next.rejected })
-      if (card.dataset.state !== "undone" || next.applied) {
-        card.dataset.state = next.applied && !next.pending ? "applied" : next.pending ? "pending" : "resolved"
-      }
+      // Badge text, card state, per-row actionability and the bulk/undo affordances are pure decisions
+      // in src/agent-review-ui.js; this applies them to the DOM.
+      const badgeDecision = reviewBadgeDecision(next, { undone: card.dataset.state === "undone" })
+      badge.textContent = t(badgeDecision.key, badgeDecision.params)
+      card.dataset.state = reviewCardStateDecision(next, card.dataset.state)
       for (const [id, entry] of rows) {
-        const change = review.changes.find((item) => item.id === id)
-        const status = change?.status ?? "rejected"
-        const open = isOpen(change)
-        entry.row.dataset.status = status
-        entry.conflictNote.hidden = !change?.conflict
-        entry.checkbox.disabled = !open
-        if (status === "rejected") entry.checkbox.checked = false
-        if (entry.previewBtn) entry.previewBtn.disabled = !open
-        entry.acceptBtn.disabled = !open
-        entry.rejectBtn.disabled = !open
+        const decision = refreshedRowDecision(review.changes.find((item) => item.id === id))
+        entry.row.dataset.status = decision.status
+        entry.conflictNote.hidden = decision.conflictHidden
+        entry.checkbox.disabled = decision.checkboxDisabled
+        if (decision.uncheck) entry.checkbox.checked = false
+        if (entry.previewBtn) entry.previewBtn.disabled = decision.actionsDisabled
+        entry.acceptBtn.disabled = decision.actionsDisabled
+        entry.rejectBtn.disabled = decision.actionsDisabled
       }
       for (const { previewBtn, selected } of groupPreviews) previewBtn.disabled = !selected().length
-      for (const button of bulkButtons) button.disabled = !next.pending
-      applyBtn.disabled = rejectSelectedBtn.disabled = !selectedChanges(review.changes).length
-      undoBtn.hidden = !appliedBatches.length || !undoAction
+      const affordances = reviewAffordanceDecision(next, {
+        selectedCount: selectedChanges(review.changes).length,
+        appliedBatchCount: batchLog.size(),
+        hasUndoAction: Boolean(undoAction),
+      })
+      acceptAllBtn.disabled = affordances.acceptAllDisabled
+      rejectAllBtn.disabled = affordances.rejectAllDisabled
+      applyBtn.disabled = affordances.applyDisabled
+      rejectSelectedBtn.disabled = affordances.rejectSelectedDisabled
+      undoBtn.hidden = affordances.undoHidden
       if (focused && (focused.disabled || focused === confirmBtn && confirmBar.hidden || focused === undoBtn && undoBtn.hidden)
         && card.contains?.(focused)) {
         const pending = [...rows.values()].find(({ checkbox }) => !checkbox.disabled)
@@ -1684,35 +1675,34 @@ export function setupChat({
       if (outcome.conflicted.length) setStatus(t("agent.review.conflicts", { count: outcome.conflicted.length }))
     }
 
-    // Accept-all / reject-all keep the original one-shot semantics: every row is decided at once.
-    const settle = (ids) => {
-      const outcome = applyReviewChanges(review, ids)
-      if (outcome.applied.length && outcome.actionToken) {
-        appliedBatches.push(outcome)
-        rememberAiApply({ batch: outcome, undo: () => undoBatch(outcome), count: outcome.applied.length })
+    // One shared post-apply step: remember the batch for undo when it minted a token, close the
+    // confirm bar, refresh the card and announce the outcome. Accept-all / reject-all keep the
+    // original one-shot semantics via `settle`: every row is decided at once.
+    const runApply = (ids, rejectOthers) => {
+      const outcome = reviewFlow.applyReviewChanges(review, ids, { rejectOthers })
+      if (isUndoableApply(outcome)) {
+        batchLog.remember(outcome)
+        aiApplies.remember({ batch: outcome, undo: () => undoBatch(outcome), count: outcome.applied.length })
       }
       confirmBar.hidden = true
       refresh()
       announceApply(outcome)
       return outcome
     }
+    const settle = (ids) => runApply(ids, true)
 
     function acceptIds(ids, { partial = false, confirmed = false } = {}) {
-      const wanted = new Set(ids)
-      const chosen = review.changes.filter((change) => wanted.has(change.id) && change.status !== "applied" && change.status !== "rejected")
-      if (!chosen.length) {
+      // The accept plan (chosen set, confirm-threshold decision, rejectOthers flag) is pure and
+      // lives in src/agent-review-ui.js; this executes it against the card's DOM.
+      const plan = planAcceptIds(review.changes, ids, { partial, confirmed })
+      if (plan.kind === "none") {
         setStatus(t("agent.review.noneSelected"))
         return null
       }
-      const check = reviewNeedsConfirmation(chosen)
-      if (check.required && !confirmed) {
-        confirmText.textContent = t(check.removals ? "agent.review.confirmRemovals" : "agent.review.confirmMany", {
-          count: check.count,
-          pages: check.pages,
-          removals: check.removals,
-        })
+      if (plan.kind === "confirm") {
+        confirmText.textContent = t(plan.textKey, plan.textParams)
         confirmBar.hidden = false
-        confirmBtn.onclick = () => acceptIds(ids, { partial, confirmed: true })
+        confirmBtn.onclick = () => acceptIds(plan.ids, { partial: plan.partial, confirmed: true })
         cancelConfirmBtn.onclick = () => {
           confirmBar.hidden = true
           setStatus(t("agent.review.confirmCancelled"))
@@ -1720,41 +1710,32 @@ export function setupChat({
         confirmBtn.focus?.()
         return null
       }
-      if (!partial) return settle(chosen.map((change) => change.id))
-      const outcome = applyReviewChanges(review, chosen.map((change) => change.id), { rejectOthers: false })
-      if (outcome.applied.length && outcome.actionToken) {
-        appliedBatches.push(outcome)
-        rememberAiApply({ batch: outcome, undo: () => undoBatch(outcome), count: outcome.applied.length })
-      }
-      confirmBar.hidden = true
-      refresh()
-      announceApply(outcome)
-      return outcome
+      return runApply(plan.ids, plan.rejectOthers)
     }
 
     function rejectIds(ids) {
-      const rejected = rejectChanges(review, ids)
-      if (!rejected.length) {
+      const decision = reviewFlow.rejectIds(review, ids)
+      if (decision.kind === "none") {
         setStatus(t("agent.review.noneSelected"))
         return
       }
-      rememberDecisions([], rejected, review?.projectId ?? null)
       refresh()
-      setStatus(t("agent.review.rejected", { count: rejected.length }))
+      setStatus(t("agent.review.rejected", { count: decision.count }))
     }
 
     const checkedIds = () => selectedChanges(review.changes).map((change) => change.id)
 
     // Accept-all skips the rows the user already refused once: those need an explicit tick.
-    acceptAllBtn.onclick = () => acceptIds(review.changes.filter((change) => !change.blocked).map((change) => change.id))
+    acceptAllBtn.onclick = () => acceptIds(acceptAllTargetIds(review.changes))
     applyBtn.onclick = () => acceptIds(checkedIds(), { partial: true })
     rejectSelectedBtn.onclick = () => rejectIds(checkedIds())
     rejectAllBtn.onclick = () => settle([])
     function undoBatch(batch) {
-      if (!batch || !appliedBatches.includes(batch) || review.projectId !== state.projectId) return false
+      // Undo eligibility (tracked by this card, origin project still open) is a pure decision.
+      if (undoBatchRefusal({ batch, tracked: batchLog.contains(batch), reviewProjectId: review.projectId, currentProjectId: state.projectId })) return false
       if (!undoAction?.(batch.actionToken)) return false
-      appliedBatches.splice(appliedBatches.indexOf(batch), 1)
-      forgetAiApply(batch)
+      batchLog.forget(batch)
+      aiApplies.forget(batch)
       // The undone rows are open again: re-applying sets the same proposed values.
       for (const change of batch.applied) review.setStatus(change.id, "pending")
       card.dataset.state = "undone"
@@ -1762,7 +1743,7 @@ export function setupChat({
       setStatus(t("agent.review.undone", { count: batch.applied.length }))
       return true
     }
-    undoBtn.onclick = () => undoBatch(appliedBatches.at(-1))
+    undoBtn.onclick = () => undoBatch(batchLog.latest())
     retryBtn.onclick = () => onRetry?.()
 
     card.append(head, scopeLine, groupsEl, confirmBar, actions)
@@ -2099,7 +2080,7 @@ export function setupChat({
     runOcr,
     qaReview,
     translationMemory,
-    undoLastAiApply: undoAction ? undoLatestAiApply : null,
+    undoLastAiApply: undoAction ? aiApplies.undoLatest : null,
     onTodosChange: (todos) => {
       if (activeTimeline) activeTimeline.apply({ type: "todos", todos })
       else renderRestoredTodos(todos)
