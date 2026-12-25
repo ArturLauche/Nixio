@@ -156,6 +156,40 @@ Finish line: page-12 three-frame scenario works end-to-end with simulated provid
 | 14 | swarm/p2-2-scope-visibility | 78057f3 (rebased from c646aa0 onto 5781b72, conflict-free) + i18n 120af3e (orchestrator) | P2-2 Written by mistral-5-0-flash/max (routing per Artur's difficulty decision §4: light/medium slice — display-only wiring, well-pinned by CH-3; Kimi quota still down at dispatch). SECOND Phase 2 slice — F-8 scope/model visibility: new pure src/agent-turn-target.js (+51: selectedFrameNumbers — 1-based frame numbers from selected box IDs; frameListLabel — number list via agent.target.frameList; modelLabel — provider badge via agent.target.model, blank badge → no part); chat.js +19/−5 (turn-target region only: contextLabels multi-select branch pushes frame number list instead of bare count; editorTarget({withModel}) appends model part; runTurn calls editorTarget({withModel:true})); test/agent-turn-target.test.js new (+82, 7 tests, module 100% all metrics); test/agent-acceptance-page12.test.js +33/−17 (F-8 pin flipped — authorized DELIBERATE CHANGE, scalar assertions only); 2 new i18n keys committed by orchestrator. CSS deliberately unchanged (existing flex+ellipsis patterns cover extra parts). Source 70 within cap. DEVIATION recorded: model part on turn bar only, not composer context bar (test/chat-controller.test.js:1298 pins that bar's exact parts — unowned test, stop condition c) | Orchestrator gate on MERGED result: npm test 1910/1863/0/47 ✓ (+7 new), build ✓ 639ms, eval 35/35 ✓, coverage ✓ 83.54% total (chat.js 76.64%; agent-turn-target.js 100% lines/branches/functions; agent-review-ui.js 100% lines; floor 25%), diff-check ✓, pins explicit rerun 56/56 ✓ (page12+switching+turn-target+review-ui). Diff review: pure module no DOM/i18n/provider imports (credential-safe by construction); model label uses providerLabel badge (same as refreshModelBadge, no credential read); frame numbers match review-row labels; no skip/only/todo; no Do-not-touch paths | ff to 78057f3 + i18n 120af3e |
 | 15 | swarm/p2-3-progress-composer | ce6259f (rebased from 8f5e29b onto 0086a19, conflict-free) + i18n 930f884 (orchestrator) | P2-3 Written by mistral-5-0-flash/max (routing per §4: UI wiring slice). THIRD Phase 2 slice — progress line + composer final row + empty-state suggestions: index.html +21/−13 (chat panel only: #chat-progress details in status row, composer barcompact row, #chat-composer-more-menu, empty #chat-suggestions container); chat.js +220/−1 (status/progress region: catalogueText silent-key pattern, progressLine view reusing planProgressLine, composer overflow menu + Escape chain + setOpen + syncBusyControls, renderSuggestions; 1 line in runTurn onEvent); src/agent-transcript.js +48 (pure planProgressLine reusing groupTimelineTools); src/agent-composer.js +35 (pure planEmptySuggestions — max 3 context-dependent); src/agent-panel.css +121; 2 new test files (+193, 15 tests); 7 new i18n keys committed by orchestrator. Source 445 within cap. DEVIATIONS: progress line additive not replacement (#chat-status keeps pinned plain-text role; full consolidation → slice 4); composer bar wraps at 380px (→ slice 4 container queries); planEmptySuggestions placed in agent-composer.js (judgment call, pure) | Orchestrator gate on MERGED result: npm test 1925/1878/0/47 ✓ (+15 new), build ✓ 627ms, eval 35/35 ✓, coverage ✓ 83.43% total (chat.js 76.62%; agent-composer.js 100% lines; agent-transcript.js 100% lines; floor 25%), diff-check ✓, pins explicit rerun 71/71 ✓. Diff review: catalogueText pattern keeps uncommitted keys silent (no raw keys on screen); planProgressLine reuses groupTimelineTools (no disagreement with timeline); no fabricated percentages; pure helpers follow established pattern; no skip/only/todo; no Do-not-touch paths | ff to ce6259f + i18n 930f884 |
 
+## 3f. PHASE 2 GATE — PASSED (at d5c5ac0, recorded by thread 3 at 2026-12-25T15:35Z)
+
+Phase 2 (dock slices + F-10 hardening) is complete. Six slices integrated this phase, each through
+the merge queue with an orchestrator-run gate on the merged result:
+
+- P2-1 (47ba2e9): persistent review strip + F-7 staged-text overflow marker — Mistral writer
+- P2-2 (78057f3): F-8 scope/model visibility on turn target bar — Mistral writer (§4 routing)
+- P2-3 (ce6259f): progress line + composer final row + empty-state suggestions ≤3 — Mistral writer
+- P2-4a (825c229): container queries + responsive CSS at 300/380/720 breakpoints — Mistral writer
+  (re-routed from Hy after Hy free-tier quota event §5)
+- P2-4b (d5c5ac0): IME characterisation (15 tests, guard verified correct) + progress/status
+  consolidation — Mistral writer
+- F-10 (c3e3e14): refusal-memory hardening (per-project rejection log + rejectIds PROJECT_MISMATCH
+  guard) — **Kimi K3.2 Flash Max writer** (first Kimi slice after quota reset, hard slice per §4),
+  pre-fix red proof 4/4
+
+Gate evidence on the merged result (orchestrator-run at d5c5ac0):
+- npm test: **1945 tests / 1898 pass / 47 pre-existing skips / 0 fail** ✓ (Phase 1 gate: 1899/1852;
+  +46 tests this phase, all passing; run-start baseline: 1782/1735)
+- npm run build: exit 0, 663ms ✓
+- npm run eval:agent: **35/35 cases passed** ✓
+- npm run test:coverage: **83.86% total** (floor 25%), chat.js 78.41% (up from 75.54% at Phase 1
+  gate), all extracted modules at 100% lines ✓
+- git diff --check: exit 0 ✓
+- Pins explicit rerun: **101/101 pass** ✓ (page12 + switching + IME + progress-line + review-ui +
+  turn-target + session)
+- HELD with reasons (unchanged from Phase 1): test:onboarding (pre-existing environment failure),
+  test:visual (Node 24 needed), test:desktop (no Electron)
+
+Escalation recorded for Phase 3: P2-4b writer found the ask-user custom answer input checks only
+`isComposing`, not `keyCode === 229` like the other three IME guard sites. Low risk (modern browsers
+rely on isComposing; verified 15/15 IME tests pass). Named for Phase 3 verifier as a hardening
+opportunity, not a confirmed bug.
+
 ## 3e. PHASE 1 GATE — PASSED (at 1311ffc, recorded by thread 2 at 2026-12-25T13:20Z)
 
 Phase 1 (harness split) is complete: P1-1 + P1-6 (thread 1) and P1-7, P1-7b, P1-2, P1-3, P1-4,
@@ -531,75 +565,61 @@ incidents; writer concurrency held at the machine cap of 2 throughout.)
   Thread-2 integrated total: P1-7, P1-7b, P1-2, P1-3, P1-4, P1-5 — six slices, all gate-green.
   **Thread 2 hands off at context budget at this phase gate** — see §7 for the exact next step.
 
-## 7. Hand-off seed for the next orchestrator thread (THREAD 3 HANDS OFF HERE at 2026-12-25T14:45Z, after P2-3 merge)
+## 7. Hand-off seed for the next orchestrator thread (THREAD 3 HANDS OFF HERE at 2026-12-25T15:35Z, at the PHASE 2 GATE)
 
-**Handoff note:** thread 3 ends its turn at context budget after integrating three Phase 2 slices
-(P2-1, P2-2, P2-3), all gate-green. Everything finished is integrated: merge queue empty, no
-writers running, no slices awaiting integration, both local branches synced at `d264409`.
-A fresh orchestrator thread seeds from this file.
+**Handoff note:** thread 3 ends its turn at context budget at the Phase 2 gate. **PHASE 2 GATE
+PASSED (§3f).** All Phase 2 slices integrated: P2-1, P2-2, P2-3, P2-4a, P2-4b, F-10 — all
+gate-green. Merge queue empty, no writers running, no slices awaiting integration. Both local
+branches synced. A fresh orchestrator thread seeds from this file for Phase 3.
 
-Current head: `d264409` on feat/agent-workspace-refactor (local only — nothing pushed, no PR
-opened, per hard rules; feat/agent-workspace-refactor-2 fast-forwarded in sync). Thread 3 took
-over at 2026-12-25T13:39Z from thread 2 (mcp:386f4351-fe22-4e88-8fdd-d0ee59d7e0f4).
+Current head: see git log (state commits on top of `d5c5ac0`) on feat/agent-workspace-refactor
+(local only — nothing pushed, no PR opened, per hard rules; feat/agent-workspace-refactor-2
+fast-forwarded in sync). Thread 3 took over at 2026-12-25T13:39Z from thread 2
+(mcp:386f4351-fe22-4e88-8fdd-d0ee59d7e0f4).
 
-**Thread 3 integrated this session (all gate-green, all Mistral writers per §4 routing):**
-- P2-1 (47ba2e9 + i18n 5f3ef36): persistent review strip + F-7 staged-text overflow marker
-- P2-2 (78057f3 + i18n 120af3e): F-8 scope/model visibility on turn target bar
-- P2-3 (ce6259f + i18n 930f884): progress line + composer final row + empty-state suggestions ≤3
+**Phase 2 integrated (all gate-green, §3f):**
+- P2-1 (47ba2e9): review strip + F-7 overflow marker — Mistral writer
+- P2-2 (78057f3): F-8 scope/model visibility — Mistral writer (§4 routing)
+- P2-3 (ce6259f): progress line + composer + suggestions — Mistral writer
+- P2-4a (825c229): container queries + responsive CSS — Mistral writer (re-routed from Hy quota)
+- P2-4b (d5c5ac0): IME characterisation (15 tests) + progress consolidation — Mistral writer
+- F-10 (c3e3e14): refusal-memory hardening — **Kimi writer** (first Kimi slice after reset)
 
-Suite at handoff: **1925 tests / 1878 pass / 0 fail / 47 pre-existing skips** (baseline at run
-start: 1782/1735/47/0; +143 tests added by the swarm, all passing). Coverage 83.43% total.
-chat.js ~3439 lines (from 3215 at run start). Eight pure extracted/new modules, all at 100% line
-coverage: agent-session.js, agent-turn.js, agent-composer.js, agent-transcript.js,
-agent-review-ui.js, agent-turn-target.js (+ planProgressLine in transcript, planEmptySuggestions
-in composer).
+Suite at Phase 2 gate: **1945 tests / 1898 pass / 0 fail / 47 pre-existing skips** (run-start
+baseline: 1782/1735/47/0; +163 tests added by the swarm, all passing). Coverage 83.86% total,
+chat.js 78.41%. chat.js ~3450 lines (from 3215 at run start).
 
-**Quota status at handoff:** Kimi quota reset at **2026-12-25T15:20:43Z** (~35 min after handoff).
-Until reset: Mistral 5 Flash Max writers. After reset: route by difficulty per Artur's §4 decision
-(Kimi = hard slices touching harness logic/permissions/identity/review-apply semantics/state
-contracts; Mistral = light/medium well-pinned slices; Hy = frontend/CSS/mechanical only).
+**Quota status:** Kimi quota reset PASSED at 15:20:43Z. Hy free tier quota EXHAUSTED (§5, ~14:56Z) —
+Hy may not be available for Phase 3 review; if so, record as held with reason. Route per §4:
+Kimi = hard slices, Mistral = light/medium, Hy = frontend-only (if quota recovers).
 
-**Artur's difficulty-routing decision (§4, recorded 2026-12-25):** Kimi K3.2 Flash Max → hard
-slices; Mistral 5 Flash Max → light/medium slices (deliberate load balancing, not just fallback);
-Hy 4.1 Flash free high → frontend/CSS/visual/mechanical only. Balance rule: well-pinned + tight
-brief → Mistral is enough; Mistral slice fails verification → escalate to Kimi. After reset, do
-NOT dump the whole queue on Kimi; assign per slice by difficulty with routing reason noted.
-
-Next actions in dependency order:
-1. ~~P2-1~~ DONE — MERGED 47ba2e9, gate GREEN (§3 row 13, §6).
-2. ~~P2-2~~ DONE — MERGED 78057f3, gate GREEN (§3 row 14, §6).
-3. ~~P2-3~~ DONE — MERGED ce6259f, gate GREEN (§3 row 15, §6). Deviations recorded: progress line
-   additive (full consolidation deferred to P2-4); composer wraps at 380px (→ P2-4).
-4. **P2-4 — responsive/container queries + i18n/IME (NEXT).** Container queries at 300/380/720px
-   breakpoints, overlay <1200px, min 420px canvas docked. Fix composer bar wrap at 380px (from
-   P2-3 deviation). Complete progress-line consolidation (from P2-3 deviation). IME behavior
-   (Enter during Vietnamese/Japanese IME composition must not send). Routing per §4: CSS/container
-   queries → Hy 4.1 Flash (frontend-only); IME behavior logic → assess sensitivity (likely Mistral
-   if well-pinned, Kimi if behavior-risk high). Own paths: src/agent-panel.css, index.html (chat
-   panel only), src/controllers/chat.js (responsive/IME regions only). Locale files
-   orchestrator-owned.
-5. **F-10 refusal-memory hardening slice (candidate for Kimi after 15:20:43Z reset).** New finding
-   from P2-1 advisory (§3b): on next legitimate B decision, recordDecisions persists the polluted
-   in-memory rejection log to B's slot — A's entry reaches B's storage indirectly. Also rejectIds
-   has no PROJECT_MISMATCH refusal (unlike applyReviewChanges). touches review/apply semantics →
-   hard slice → Kimi routing per §4. Smallest fix: add PROJECT_MISMATCH guard to rejectIds +
-   scope the in-memory rejectionLog per origin projectId.
-6. **PHASE 2 GATE** — full suite + eval + coverage + evidence table + pins rerun. Then:
-7. **Phase 3** — independent verifier thread (fresh mistral-5-0-flash, read-only, reruns checks;
-   named lenses: residual risks from P1-2/P1-4 diff review + history-labels scan extension from
-   P1-5 + P2-1/P2-2/P2-3 diff review notes) + Hy 4.1 Flash (opencode/hy4-flash-free, variant=high)
-   frontend/UX review (advisory) + visual/perf measurement.
-8. Final handover to user with PR description; push/PR only if the user asks separately.
+**Next actions (Phase 3):**
+1. **Phase 3 independent verification** — dispatch a fresh Mistral 5 Flash Max read-only verifier
+   thread. Named lenses: (a) residual risks from P1-2 (unguarded turns.acquire in runTurn) and
+   P1-4 (falsy frame-handle edge) diff reviews; (b) history-labels scan extension from P1-5
+   (test/history-labels.test.js scans only main.js+controllers/, apply-batch checkpoint call moved
+   to src/); (c) P2-4b escalation: ask-user custom answer input lacks keyCode===229 IME fallback
+   (low risk, hardening opportunity); (d) P2-4a deviations: effort-into-model-menu needs JS slice,
+   vertical popover flip near top edge needs JS; (e) verify the full finish-line scenario
+   end-to-end. Verifier reads diff + spec directly, reruns checks itself, never the orchestrator's
+   summary.
+2. **Hy 4.1 Flash frontend/UX review** (advisory only) — if Hy quota has recovered; otherwise
+   record as held with reason. Hy is never sole reviewer of a slice it wrote (P2-4a was re-routed
+   to Mistral, so no Hy-written slices exist).
+3. **Visual/perf measurement** — Playwright screenshots at 1366×768, 1920×1080, 1024×768, panel
+   widths 300/380/720, light/dark, vi/en/ja. Measure dock-open latency, typing latency, time to
+   preview, DOM updates pumping 1000 deltas, resources after 20 open/close cycles.
+4. **Docs update** — README.md, DESIGN.md, docs/architecture.md. Rollback instructions per part.
+5. **Final handover to user** — PR description with Verification section, swarm accounting
+   (slices per model, quota events, merge queue history, review share). Push/PR only if Artur
+   asks separately.
 
 Mechanics that worked (keep): writer briefs with Own/Read-only/Do-not-touch paths + ≤30-line
 handoff + stop condition; worktree isolation per writer; diff review before every merge; rebase
 slice branch after removing writer's worktree (remember: `git rebase <upstream> <branch>` leaves
-HEAD on <branch> — switch back before merging); gate on the MERGED result (npm test + build +
-eval:agent + test:coverage + git diff --check + pins rerun); commit SWARM_STATE.md so writer
-worktrees (cut from parent head) see it; commit i18n keys separately after merge (orchestrator-
-owned locales); poll delegated writers with bounded bash-sleep + task_status cycles; sync the
--2 branch from its own worktree after each state commit (`git branch -f` fails when checked out
-elsewhere).
+HEAD on <branch> — switch back before merging); gate on the MERGED result; commit SWARM_STATE.md
+so writer worktrees see it; commit i18n keys separately after merge; poll writers with bounded
+bash-sleep + task_status cycles; sync the -2 branch from its own worktree after each state commit.
 
 ## 6. Evidence table
 
