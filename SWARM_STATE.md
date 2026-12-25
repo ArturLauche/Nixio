@@ -132,7 +132,7 @@ Finish line: page-12 three-frame scenario works end-to-end with simulated provid
 | P2-1 | Phase 2 dock slice 1: persistent review strip ("N proposals · M still overflowing" + View changes) + F-7 per-proposal overflow/fit marker on staged text (or honest "Not checked" when canvas 2d unavailable) + F-10 refusal-memory advisory review. Authorized pin flip: CH-3 F-7 DELIBERATE CHANGE marker → new behavior assertion | writer-p2-1 | **mistral-5-0-flash/max (FALLBACK rung 2 writer** — Kimi quota down until 15:20:43Z, dispatched 13:39Z; pre-dates Artur's difficulty-routing decision §4, stays on Mistral per slice-boundary rule) | MERGED 47ba2e9 (+ i18n 5f3ef36) | swarm/p2-1-review-strip (worktree t3-c3de3257, rebased conflict-free) | GREEN (orchestrator gate on merged result: 1903/1856/0/47, build 598ms, eval 35/35, coverage 83.53% total / chat.js 76.53% / agent-review-ui.js 100% lines, diff-check ✓, CH-3+F-9 pins 18/18 ✓); source 307 within cap; F-10 new finding recorded §3b |
 | P2-2 | Phase 2 dock slice 2: F-8 scope/model visibility — turn target bar shows which frame IDs + model + scope before send (currently page + count only). Authorized pin flip: CH-3 F-8 DELIBERATE CHANGE marker → new behavior assertion | writer-p2-2 | **mistral-5-0-flash/max** (routing per Artur's difficulty decision §4: light/medium slice — display-only wiring of already-captured identity data, well-pinned by CH-3; Kimi quota still down until 15:20:43Z at dispatch 14:10Z) | MERGED 78057f3 (+ i18n 120af3e) | swarm/p2-2-scope-visibility (worktree t3-414a9bd2, rebased conflict-free) | GREEN (orchestrator gate on merged result: 1910/1863/0/47, build 639ms, eval 35/35, coverage 83.54% total / chat.js 76.64% / agent-turn-target.js 100% all metrics, diff-check ✓, pins 56/56 ✓); source 70 within cap; deviation: model on turn bar only (composer context bar pinned by unowned test) |
 | P2-3 | Phase 2 dock slice 3: single progress line (expandable, groups read tools) + composer final row (mode/model/effort/Send-Stop compact) + empty-state suggestions ≤3 context-dependent | writer-p2-3 | **mistral-5-0-flash/max** (routing per §4: UI wiring slice, well-specified targets) | MERGED ce6259f (+ i18n 930f884) | swarm/p2-3-progress-composer (worktree t3-6a6f51f2, rebased conflict-free) | GREEN (orchestrator gate on merged result: 1925/1878/0/47, build 627ms, eval 35/35, coverage 83.43% total / chat.js 76.62% / agent-composer.js+agent-transcript.js 100% lines, diff-check ✓, pins 71/71 ✓); source 445 within cap; deviations: progress line additive not replacement (full consolidation → slice 4), composer wraps at 380px (→ slice 4 container queries) |
-| P2-4a | Phase 2 dock slice 4a: container queries + responsive CSS for agent panel (300/380/720 breakpoints, composer wrap fix, no horizontal scrollbar). CSS-only slice. | writer-p2-4a | **mistral-5-0-flash/max** (re-routed from Hy — Hy free tier quota exhausted §5; CSS work is well-specified, Mistral sufficient per balance rule §4) | RUNNING | swarm/p2-4a-container-queries (worktree) | taskId: node:delegated-task:command%3Amcp%3A158f712f-f2e0-4e4d-9e65-9b659fd56f77%3Adelegate-task%3Ap2-4a-container-queries-r2 |
+| P2-4a | Phase 2 dock slice 4a: container queries + responsive CSS for agent panel (300/380/720 breakpoints, composer wrap fix, no horizontal scrollbar). CSS-only slice. | writer-p2-4a | **mistral-5-0-flash/max** (re-routed from Hy — Hy free tier quota exhausted §5; CSS work is well-specified, Mistral sufficient per balance rule §4) | MERGED 825c229 | swarm/p2-4a-container-queries (worktree t3-4f693839, rebased conflict-free) | GREEN (orchestrator gate on merged result: 1925/1878/0/47, build 570ms, diff-check ✓; CSS-only — no eval/coverage needed); source 90 lines (under 200 floor — recorded deviation: concise pinned-send approach); also fixed pre-existing popover top-inheritance bug |
 
 ## 3. Merge queue history
 
@@ -372,6 +372,16 @@ review: 1 new file, no existing file touched, no goldens weakened).
   deviations remain recorded here rather than silently absorbed.
 
 ## 5. Blockers / quota / incidents
+
+- 2026-12-25T15:12Z (post-P2-4a merge): **P2-4a MERGED at 825c229, gate GREEN** (orchestrator-run:
+  npm test 1925/1878/0/47, build 570ms, diff-check ✓; CSS-only slice — no eval/coverage needed).
+  Written by Mistral writer (re-routed from Hy after quota event). Fourth Phase 2 slice integrated:
+  container queries live at 300/380/720 breakpoints, composer wrap fixed, pre-existing popover
+  bug fixed. Source 90 lines (under 200 floor — recorded deviation: concise approach). Integration
+  head 825c229 (+ state commits). Merge queue empty. Kimi quota reset at 15:20:43Z (~8min away).
+  Next: F-10 refusal-memory hardening slice → Kimi routing per §4 (touches review/apply semantics
+  = hard slice). Then P2-4b (IME verification + progress consolidation) → Mistral. Then Phase 2
+  gate + Phase 3.
 
 - 2026-12-25T~14:56Z **QUOTA EVENT — Hy 4.1 Flash free (OpenCode) circuit-broken.** The P2-4a
   writer (opencode/hy4-flash-free, variant=high, taskId `…delegate-task:p2-4a-container-queries-r1`)
