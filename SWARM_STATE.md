@@ -129,6 +129,7 @@ Finish line: page-12 three-frame scenario works end-to-end with simulated provid
 | P1-5 | Phase 1: change-review UI extraction from chat.js (new pure module + thin wiring; review contract §8 + F-9 refusal + F-7/F-10 behavior preserved exactly; APIs unchanged; ALL existing tests byte-identical incl. CH-3 fixture; LAST Phase 1 slice) | writer-p1-5 | **mistral-5-0-flash/max (FALLBACK rung 2 writer** — Kimi quota down until 16:20:43 CET) | MERGED 1311ffc | swarm/p1-5-review-ui | GREEN (orchestrator gate on merged result: 1899/1852/0/47, build 606ms, eval 35/35, coverage 83.39% total / chat.js 75.54% / agent-review-ui.js 100% lines, diff-check ✓, CH-3+F-9 pins 17/17 explicit rerun ✓); source-changed 500 within cap (§4 convention); history-labels scan gap accepted + named for Phase 3 (§3 row 12) |
 | P1-7 | F-1+F-2 run-identity & unsaved-project safety fix (contract §2 update + pin-test updates in same slice; brief 03.B pre-authorizes; Artur approved 2026-12-25) | writer-p1-7 | kimi-k3.2-flash/max | MERGED ba97d17 (F-1 aa3e99b + F-2 ba97d17) | swarm/p1-7-identity | GREEN (orchestrator gate on merged result: 1826/1779/0/47, build 552ms, eval 35/35, coverage 83.33% total / chat.js 75.62% / agent-session.js 100% / chat-storage.js 96.70%, diff-check ✓) |
 | P1-7b | F-9 fix: post-turn review decisions must write rejections to the review session's pinned origin project, never the current project (implements frozen §2 invariant; found by P1-7 writer, reproduced) | writer-p1-7b | kimi-k3.2-flash/max | MERGED 3e89177 | swarm/p1-7b-review-origin | GREEN (orchestrator gate on merged result: 1832/1785/0/47, build 677ms, eval 35/35, coverage 83.28% total / chat.js 75.39% / agent-session.js 100%, diff-check ✓) |
+| P2-1 | Phase 2 dock slice 1: persistent review strip ("N proposals · M still overflowing" + View changes) replacing inline review card + F-7 per-proposal overflow/fit marker on staged text (or honest "Not checked" when canvas 2d unavailable) + F-10 refusal-memory advisory review. Authorized pin flip: CH-3 F-7 DELIBERATE CHANGE marker → new behavior assertion | writer-p2-1 | **mistral-5-0-flash/max (FALLBACK rung 2 writer** — Kimi quota down until 15:20:43Z, dispatched 13:39Z) | RUNNING | swarm/p2-1-review-strip (worktree) | taskId: node:delegated-task:command%3Amcp%3A158f712f-f2e0-4e4d-9e65-9b659fd56f77%3Adelegate-task%3Ap2-1-review-strip-r1 |
 
 ## 3. Merge queue history
 
@@ -335,6 +336,17 @@ review: 1 new file, no existing file touched, no goldens weakened).
   deviations remain recorded here rather than silently absorbed.
 
 ## 5. Blockers / quota / incidents
+
+- 2026-12-25T13:39Z (thread 3 takeover + P2-1 dispatch): Thread 3 verified head `d3387be` clean on
+  `feat/agent-workspace-refactor`, read §7 seed, surveyed the review-card region (chat.js:1487-1647,
+  call sites :2862/:2925), overflow measurement (src/canvas.js:673 textOverflows, :660 measureContext
+  — unavailable in fake-DOM tests), CH-3 F-7 pin (test/agent-acceptance-page12.test.js:415-483), and
+  the extracted pure decision layer (src/agent-review-ui.js). Dispatched **P2-1** (review strip +
+  F-7 overflow marker + F-10 advisory) to Mistral 5 Flash Max writer (fallback rung 2; Kimi quota
+  still down until 15:20:43Z). taskId `…delegate-task:p2-1-review-strip-r1`, worktree isolation,
+  model/options verified in delegate result (acpRegistry_mistral_vibe / mistral-5-0-flash / thinking=max).
+  Integration head 3c10f6b (state commit). Merge queue empty. Writer concurrency 1 of cap 2
+  (chat.js-adjacent slices stay sequential). No blockers, no new quota events, no resource incidents.
 
 (None. No quota events, no fallback switches, no wrong-model incidents, no resource
 incidents; writer concurrency held at the machine cap of 2 throughout.)
