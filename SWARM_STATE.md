@@ -78,15 +78,50 @@ Finish line: page-12 three-frame scenario works end-to-end with simulated provid
 | S-B | Scout: test inventory | scout-b | mistral-5-0-flash/high | completed | — | read-only handoff received |
 | S-C | Scout: UI audit | scout-c | mistral-5-0-flash/high | completed | — | read-only handoff received |
 | SM-1 | Smoke slice = characterisation test: resolveExecutionBudget + caps (new test file only) | writer-1 | kimi-k3.2-flash/max | MERGED 79d6a80 | swarm/sm1-budget-char | GREEN (test+build+eval+diff-check) |
-| CH-1 | Characterisation: A→B→A switch mid-stream + two conversations in one project (new test file) | writer-1 | kimi-k3.2-flash/max | dispatched | swarm/ch1-switching | pending |
-| CH-2 | Characterisation: controller-level cancel mid-SSE + retry-not-repeating-writes (new test file) | writer-2 | kimi-k3.2-flash/max | dispatched | swarm/ch2-cancel-retry | pending |
-| CH-3 | Page-12 three-frame acceptance fixture with simulated provider (finish-line scenario) | next free writer | kimi-k3.2-flash/max | queued (after CH-1/CH-2 slot frees) | — | pending |
+| CH-1 | Characterisation: A→B→A switch mid-stream + two conversations in one project (new test file) | writer-1 | kimi-k3.2-flash/max | MERGED f1d2092 | swarm/ch1-switching | GREEN |
+| CH-2 | Characterisation: controller-level cancel mid-SSE + retry-not-repeating-writes (new test file) | writer-2 | kimi-k3.2-flash/max | MERGED 1ecccae | swarm/ch2-cancel-retry | GREEN |
+| CH-3 | Page-12 three-frame acceptance fixture with simulated provider (finish-line scenario) | writer-1 | kimi-k3.2-flash/max | dispatched | swarm/ch3-page12-fixture | pending |
 
 ## 3. Merge queue history
 
 | # | Branch | SHA | Slice | Gate result | Merged at |
 |---|---|---|---|---|---|
 | 1 | swarm/sm1-budget-char | 79d6a80 | SM-1 smoke: budget characterisation test (new file, 60 ln) | npm test 1787/1740/0/47 ✓, build ✓ 556ms, eval 35/35 ✓, diff-check ✓ | ff to 79d6a80 |
+| 2 | swarm/ch1-switching | f1d2092 | CH-1: project-switch + conversation identity characterisation (new file, 531 ln, 6 tests) | npm test 1793/1746/0/47 ✓, build ✓ 638ms, eval ✓, diff-check ✓ | ff to f1d2092 |
+| 3 | swarm/ch2-cancel-retry | 1ecccae (rebased from d673c45) | CH-2: cancel mid-SSE + retry characterisation (new file, 509 ln, 4 tests) | npm test 1797/1750/0/47 ✓, build ✓ 586ms, eval ✓, diff-check ✓ | ff to 1ecccae |
+
+Merge-queue mechanics note: slice branches are rebased onto the integration head after the
+writer's worktree is removed (task terminal, tree clean); rebases so far were conflict-free
+(disjoint new files). Any real conflict goes back to the writer — never resolved on the
+integration branch. Diff review before every merge: both CH diffs = 1 new file each, 0
+deletions, no existing file touched, no test.skip/todo/only, no goldens weakened.
+
+## 3b. Findings register (pinned by characterisation tests — candidates for named fix slices)
+
+- **F-1 DATA CORRUPTION (high)**: unsaved project (projectId null) + mid-stream switch →
+  `turnProject()` = `turnProjectId ?? state.projectId` (chat.js:1487) falls through to the
+  DESTINATION project at save time; session history (chat.js:2996) AND replay.save
+  (chat.js:2853) are written into the wrong project and render in its panel. Pinned by
+  test/chat-controller-switching.test.js:499 with DELIBERATE CHANGE marker. Fix needs
+  contract §2 change (unsaved-project id strategy) + test update. ESCALATION: data-integrity
+  boundary — flagged to user in-thread (Muse provider disabled in this environment). Not
+  fixed silently inside the swarm.
+- **F-2**: conversationId = `conv_<projectId>` only (chat.js:2944); storage records lack
+  version/discriminator; two falsy-projectId unsaved sessions share `conv_default`. Pinned
+  CH-1 :383,:474. Fix = contract §2 mandated target (Phase 1/2 slice with migration).
+- **F-3**: A→B→A mid-stream: turn never aborted (chat.js passes no isStale, :2926-2952);
+  deferred finally re-sync REPLACES the live turn timeline DOM with persisted bubbles and
+  overwrites the completion status. Pinned CH-1 :323. UX fix candidate in Phase 2.
+- **F-4**: late SSE deltas after Stop are still rendered into the transient streaming
+  preview on non-cancelling transports (dropped from final transcript). Pinned CH-2 :260,
+  DELIBERATE CHANGE §7.
+- **F-5**: inline retry after a failed turn resends the prompt without the failed turn's
+  tool results and re-dispatches a repeated write tool call (completed writes not tracked
+  across turns). Within-turn withLlmRetry does NOT repeat writes (correct). Pinned CH-2
+  :400,:450, DELIBERATE CHANGE §7.
+- **F-6**: aborted turns persist no partial assistant output to session history
+  (saveTurnSession only on success, chat.js:2996); partial steps live only in replay record
+  + review card. Pinned CH-2.
 
 Smoke slice verdict: PIPELINE PROVEN. Brief format, worktree isolation, writer model
 (kimi-k3.2-flash, thought_level=max, mode=fullAccess — verified in delegate result), commit,
