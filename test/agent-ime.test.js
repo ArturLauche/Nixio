@@ -328,6 +328,60 @@ test("IME guard: Enter with keyCode=229 in model search does not pick a model", 
   assert.equal(modelPopover.hidden, false, "model popover stays open with keyCode 229")
 })
 
+// --- IME guard: ask-user custom answer input (chat.js ~1484) -----------------------------------
+
+// Drives the agent into an ask_user tool call so the interactive question card (with the custom
+// answer input) renders inside the active turn, and returns that input. The second fetch answers
+// once the turn continues after the user's reply.
+async function openAskCustomInput(harness) {
+  harness.setFetch((index) => {
+    if (index === 0) {
+      return geminiJson([{ functionCall: { name: "ask_user", args: { question: "Chọn cách xưng hô?" } } }])
+    }
+    return geminiText("Đã ghi nhận câu trả lời")
+  })
+  harness.submit("Hỏi tôi trước khi dịch")
+  await drain()
+  const card = byClass(harness.byId("chat-messages"), "chat-ask-card")[0]
+  assert.ok(card, "ask_user renders the interactive question card")
+  const customRow = byClass(card, "chat-ask-custom")[0]
+  assert.ok(customRow, "the card offers a custom answer input")
+  const input = customRow.children.find((node) => node.tagName === "INPUT")
+  assert.ok(input, "the custom row contains the text input")
+  return input
+}
+
+test("IME guard: Enter with keyCode=229 in the ask-user custom input does not submit the answer", async (t) => {
+  const harness = await createHarness(t)
+  const input = await openAskCustomInput(harness)
+  input.value = "Chưa xong"
+
+  // Safari/WebKit fires compositionend before the confirming keydown: isComposing is already
+  // false while keyCode is still 229, so the candidate-confirm Enter must not submit a partial answer.
+  let prevented = false
+  input.dispatch("keydown", {
+    key: "Enter",
+    isComposing: false,
+    keyCode: 229,
+    preventDefault() { prevented = true },
+  })
+  assert.equal(prevented, false, "keyCode 229 Enter must not be preventDefault-ed (guard returns early)")
+  assert.equal(input.disabled, false, "submitCustom did not run — the ask card stays open")
+  await drain()
+  assert.equal(harness.fetchCalls.length, 1, "the turn still waits for an answer — no follow-up fetch")
+})
+
+test("IME guard: normal Enter in the ask-user custom input submits the answer", async (t) => {
+  const harness = await createHarness(t)
+  const input = await openAskCustomInput(harness)
+  input.value = "Anh"
+
+  input.dispatch("keydown", { key: "Enter", isComposing: false, keyCode: 13, preventDefault() {} })
+  assert.equal(input.disabled, true, "submitCustom ran — finish() disables the card controls")
+  await drain()
+  assert.equal(harness.fetchCalls.length, 2, "the answer went back to the model — the turn continued")
+})
+
 // --- Escape chain: popovers before panel (chat.js ~2709-2731) ---------------------------------
 
 test("Escape chain: model popover open → Escape closes popover, panel stays open", async (t) => {
