@@ -4,6 +4,26 @@ System of record for the swarm run. Updated after every merge and at least every
 Orchestrator: Mistral Vibe / mistral-5-0-flash (thinking=max, mode=auto-approve, runtimeMode=full-access).
 Integration branch: `feat/agent-workspace-refactor` (== main @ f5ddae8 at run start).
 
+### Thread 3 takeover record (2026-12-25T13:39Z)
+
+- Thread 3 (this thread) took over from thread 2 (mcp:386f4351-fe22-4e88-8fdd-d0ee59d7e0f4) per the
+  §7 hand-off seed at the Phase 1 gate. Verified before dispatching: head `d3387be`, working tree
+  clean, on branch `feat/agent-workspace-refactor` (the integration branch directly — thread 2's
+  `-2` suffix branch is fully merged and synced; this thread integrates on `feat/agent-workspace-refactor`
+  in its own worktree). Nothing pushed; no PR; local only.
+- Live catalog re-verified at takeover: `acpRegistry_mistral_vibe` / `mistral-5-0-flash` (canRunChild=true),
+  `acpRegistry_codebuddy_code` / `kimi-k3.2-flash` (in catalog, quota still down until 15:20:43Z),
+  `opencode` / `opencode/hy4-flash-free` (canRunChild=true). Parent runtimeMode: full-access.
+- Quota status at takeover: **Kimi quota reset has NOT yet passed** (now 13:39Z, reset 15:20:43Z).
+  Fallback rung 2 remains active: Mistral 5 Flash Max writers for harness/controller logic,
+  Hy 4.1 Flash free high for frontend/CSS/i18n/mechanical only. Writers return to Kimi after reset.
+- Artur's standing decisions (already made, not re-asked): Phase 1 gate passed; next is Phase 2
+  dock slice 1 (review strip + F-7 overflow marker), then F-8 scope visibility, progress line/composer,
+  responsive/i18n, then Phase 3 independent verification + Hy review. F-10 low deferred to Phase 2
+  refusal-memory review (rides with dock slice 1). Three residual items named for the Phase 3 verifier.
+  Muse checks every 30 min; outcome-based status in this file; escalate only Artur-level decisions.
+  No push, no PR, no merge to main, no version bump/tag/release without Artur's separate approval.
+
 ### Thread 2 takeover record (2026-12-25T11:45Z)
 
 - Thread 2 (this thread) took over from thread 1 (mcp:63ff1b2d-4c17-40df-88e5-a99dee63be4d) per the
