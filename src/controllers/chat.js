@@ -37,6 +37,7 @@ import { BUILTIN_SKILLS, getSkill, loadSkillPrefs, resolveSkillPrompt, saveSkill
 import { createAgentTools } from "../agent-tools.js"
 import { setupToolManager } from "./tool-manager.js"
 import { createAgentSession } from "../agent-session.js"
+import { createAgentTurn } from "../agent-turn.js"
 import { pageLayers } from "../layers.js"
 import { selectedUnavailableModel } from "../model-config.js"
 import { PROVIDER_BRIDGE_CODES, providerCredentialsInMain } from "../provider-bridge.js"
@@ -234,11 +235,12 @@ export function setupChat({
   const clearBtn = byId("chat-clear")
   const chipButtons = [...panel.querySelectorAll("[data-chat-prompt]")]
 
+  // Turn coordination lives in the pure module; the session store defers loadSession while a run is active.
+  const turns = createAgentTurn({ getProjectId: () => state.projectId, getSession: () => session })
   const session = createAgentSession({
     getProjectId: () => state.projectId,
-    isTurnActive: () => Boolean(activeController),
+    isTurnActive: () => turns.isActive(),
   })
-  let activeController = null
   let activeTurnEl = null
   let activeTimeline = null
   let mode = loadMode()
@@ -255,7 +257,7 @@ export function setupChat({
   }
 
   function syncBusyControls() {
-    const busy = Boolean(activeController)
+    const busy = turns.isActive()
     panel.setAttribute("aria-busy", busy ? "true" : "false")
     input.disabled = busy
     sendBtn.disabled = busy
@@ -280,7 +282,7 @@ export function setupChat({
   }
 
   function reportBusy() {
-    setStatus(activeController ? t("agent.status.busyTurn") : t("agent.status.busyProject"))
+    setStatus(turns.isActive() ? t("agent.status.busyTurn") : t("agent.status.busyProject"))
   }
 
   function loadSearchConfig() {
@@ -589,7 +591,7 @@ export function setupChat({
   }
 
   function openModelPopover() {
-    if (!modelPopover || !modelPickerBtn || activeController) return
+    if (!modelPopover || !modelPickerBtn || turns.isActive()) return
     closeMentionMenu()
     closeSlashMenu()
     closeHistoryMenu()
@@ -1084,7 +1086,7 @@ export function setupChat({
 
   if (mentionBtn) {
     mentionBtn.onclick = () => {
-      if (activeController) return
+      if (turns.isActive()) return
       const caret = input.selectionStart ?? input.value.length
       const before = input.value.slice(0, caret)
       const glue = before && !/\s$/.test(before) ? " " : ""
@@ -1277,7 +1279,7 @@ export function setupChat({
     setExecutionState("pending")
 
     execBtn.onclick = () => {
-      if (activeController) {
+      if (turns.isActive()) {
         reportBusy()
         return
       }
@@ -2254,7 +2256,7 @@ export function setupChat({
   }
 
   function editAndResendAt(historyIndex, initialText) {
-    if (activeController) {
+    if (turns.isActive()) {
       reportBusy()
       return
     }
@@ -2278,7 +2280,7 @@ export function setupChat({
       const editBtn = element("button", "agent-msg-action", t("agent.msg.edit"))
       editBtn.type = "button"
       editBtn.onclick = () => {
-        if (activeController) return reportBusy()
+        if (turns.isActive()) return reportBusy()
         const editor = element("div", "agent-msg-editor")
         const ta = element("textarea", "agent-msg-edit-input")
         ta.rows = Math.min(6, Math.max(2, String(text).split("\n").length))
@@ -2466,7 +2468,7 @@ export function setupChat({
 
   if (moreBtn && moreMenu) {
     moreBtn.onclick = () => {
-      if (activeController) {
+      if (turns.isActive()) {
         reportBusy()
         return
       }
@@ -2506,7 +2508,7 @@ export function setupChat({
   }
 
   function restoreConversation(id) {
-    if (activeController) {
+    if (turns.isActive()) {
       reportBusy()
       return
     }
@@ -2555,7 +2557,7 @@ export function setupChat({
 
   if (historyBtn && historyMenu) {
     historyBtn.onclick = () => {
-      if (activeController) {
+      if (turns.isActive()) {
         reportBusy()
         return
       }
@@ -2574,7 +2576,7 @@ export function setupChat({
   }
 
   function clearSession() {
-    if (activeController) {
+    if (turns.isActive()) {
       reportBusy()
       return
     }
@@ -2589,7 +2591,7 @@ export function setupChat({
   clearBtn.onclick = clearSession
 
   async function runCompact({ useLlm = false } = {}) {
-    if (activeController) {
+    if (turns.isActive()) {
       reportBusy()
       return
     }
@@ -2618,14 +2620,15 @@ export function setupChat({
       return
     }
     if (blockedUnavailableModel()) return
-    activeController = new AbortController()
+    const compactController = turns.acquire()
+    if (!compactController) return reportBusy()
     syncBusyControls()
     setStatus(t("agent.compact.aiRunning"))
     try {
       const res = await summarizeHistoryWithLlm({
         history: session.getHistory(),
         settings: readAgentSettings(),
-        signal: activeController.signal,
+        signal: compactController.signal,
         accounting,
       })
 
@@ -2648,12 +2651,12 @@ export function setupChat({
         key: "chat-compact",
       })
     } catch (error) {
-      setStatus(activeController.signal.aborted
+      setStatus(compactController.signal.aborted
         ? t("agent.compact.aiStopped")
         : t("agent.compact.aiFailed", { error: providerFailureText(error) }))
     } finally {
       const startedIn = compactProjectId
-      activeController = null
+      turns.release(compactController)
       syncBusyControls()
       // A project switch during AI compaction defers exactly like one during a turn. The summary
       // was saved under the project it started in, so the panel must now adopt the open project's
@@ -2674,7 +2677,7 @@ export function setupChat({
   function sendPrompt(text, options = {}) {
     const trimmed = String(text || "").trim()
     if (!trimmed) return false
-    if (activeController) {
+    if (turns.isActive()) {
       reportBusy()
       return false
     }
@@ -2793,7 +2796,7 @@ export function setupChat({
   } = {}) {
     let settled = { ok: false, cancelled: false }
     // The turn keeps writing to the project it starts in, whatever the user opens meanwhile.
-    const turnProjectId = session.beginTurn()
+    const turnProjectId = turns.beginTurn()
     const userHistoryIndex = session.getHistory().length
 
     renderUserMessage(promptText, kinds, userHistoryIndex)
@@ -2884,13 +2887,13 @@ export function setupChat({
     try {
       const confirmBulkEdits = Boolean(confirmBulkInput?.checked)
       const autoApply = !reviewEveryChange()
-      const runId = `turn_${Date.now()}`
+      const runId = turns.mintRunId()
       review = createReviewSession({ turnId: runId, projectId: turnProjectId, pages: state.pages })
       commitLiveForm?.()
       turnBeforeSnapshot = editorSnapshot?.() ?? null
       turnCheckpointRecorded = false
       tools.beginReview?.(review, { rejections: session.getRejectionLog(), scope })
-      activeController = new AbortController()
+      const turnController = turns.acquire()
       syncBusyControls()
       setStatus(planMode ? t("agent.status.planning") : t("agent.status.thinking"))
       onTurnStart?.()
@@ -2910,15 +2913,10 @@ export function setupChat({
         projectMemory: loadAgentMemory(turnProjectId),
         budgetPreset: toolManager.readBudgetPreset(),
         disabledTools: toolManager.readDisabledTools(),
-        runIdentity: {
-          runId,
-          projectId: turnProjectId,
-          conversationId: session.getConversationId(),
-          reviewSessionId: review.turnId,
-        },
+        runIdentity: turns.captureIdentity({ runId, projectId: turnProjectId, reviewSessionId: review.turnId }),
         continuation,
         stream: true,
-        signal: activeController.signal,
+        signal: turnController.signal,
         accounting,
         recorder,
         onEvent(event) {
@@ -3046,7 +3044,7 @@ export function setupChat({
       settled = { ok: true, cancelled: false }
     } catch (error) {
       clearStreamPreview()
-      const stopped = activeController?.signal.aborted
+      const stopped = turns.isAborted()
       timeline.finish({ status: stopped ? "cancelled" : "failed" })
       const errEl = element("div", "chat-msg error", stopped ? t("agent.turn.stopped") : t("agent.turn.error", { error: providerFailureText(error) }))
       if (retry) {
@@ -3083,16 +3081,15 @@ export function setupChat({
       setTarget(turnTargetEl, turnTarget)
       turnBeforeSnapshot = null
       turnCheckpointRecorded = false
-      const startedIn = session.endTurn()
+      const settlement = turns.endTurn()
       tools.endReview?.()
-      activeController = null
       activeTurnEl = null
       activeTimeline = null
       syncBusyControls()
       // The user may have opened another project mid-turn (including from a falsy unsaved origin).
       // The panel must adopt the open project's transcript so an unsaved turn's memory-only history
       // is never carried into the next prompt under a different projectId.
-      if (session.consumeSyncPending() || startedIn !== state.projectId) syncProjectSession()
+      if (settlement.shouldFlush) syncProjectSession()
       followTail()
       if (!panel.hidden && panelHasFocus()) input.focus()
       onTurnEnd?.(settled)
@@ -3113,15 +3110,15 @@ export function setupChat({
   }
 
   stopBtn.onclick = () => {
-    if (!activeController) return
+    if (!turns.isActive()) return
     setStatus(t("agent.status.stopping"))
-    activeController.abort()
+    turns.stop()
   }
 
   // Suggestions fill the composer instead of sending, so the user can add context or edit first.
   for (const button of chipButtons) {
     button.onclick = () => {
-      if (activeController) {
+      if (turns.isActive()) {
         reportBusy()
         return
       }
