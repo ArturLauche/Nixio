@@ -117,7 +117,7 @@ previewSupported, environments, userConfigurable, sandbox: { network, dom, host 
   `src/agent-nextgen-tools.js`; remaining bundled groups inside `createAgentTools`
   (src/agent-tools.js:192) are split by domain in Phase 1 without changing descriptor shapes.
 
-## 5. Mode contract (chat.js:70-76)
+## 5. Mode contract (src/agent-composer.js, re-exported from controllers/chat.js; P1-3 moved the definition site, shape unchanged)
 
 `agentModes` = ask, edit, agent, plan; persisted as `khung-thoai-agent-mode`.
 - ask: read-only (allowEdits false).
