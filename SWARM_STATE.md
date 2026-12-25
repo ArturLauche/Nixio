@@ -372,6 +372,16 @@ review: 1 new file, no existing file touched, no goldens weakened).
 
 ## 5. Blockers / quota / incidents
 
+- 2026-12-25T14:51Z (management check correction): A management check reported this thread as
+  "cancelled since 14:42Z" with P2-2/P2-3 "not integrated." **Verified against git: this is
+  incorrect.** Branch `feat/agent-workspace-refactor` @ `a118df8` contains P2-1 (47ba2e9), P2-2
+  (78057f3 + i18n 120af3e), and P2-3 (ce6259f + i18n 930f884), all merged via the merge queue with
+  full orchestrator gates. Files verified on disk (src/agent-turn-target.js,
+  test/agent-progress-line.test.js, test/agent-empty-suggestions.test.js all present). Test suite
+  re-run at handoff head: **1925/1878/0/47** — matches the recorded gate. Both local branches
+  synced at `a118df8`. The management thread-list view was stale. Thread 3 remains active and
+  resumes orchestration: next is P2-4 (responsive/container queries + IME).
+
 - 2026-12-25T14:41Z (post-P2-3 merge): **P2-3 MERGED at ce6259f + i18n 930f884, gate GREEN**
   (orchestrator-run: npm test 1925/1878/0/47, build 627ms, eval 35/35, coverage 83.43% total /
   chat.js 76.62% / agent-composer.js+agent-transcript.js 100% lines, diff-check ✓, pins 71/71 ✓).
