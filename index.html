@@ -1104,7 +1104,7 @@
         <input type="search" id="chat-model-search" class="agent-model-search" placeholder="Tìm model…" data-i18n-placeholder="agent.model.searchPlaceholder" autocomplete="off">
         <div id="chat-model-list" class="agent-model-list" role="listbox"></div>
       </div>
-      <div id="chat-composer-more-menu" class="agent-popover agent-composer-more-menu" role="menu" aria-label="Tùy chọn soạn tin" hidden>
+      <div id="chat-composer-more-menu" class="agent-popover agent-composer-more-menu" role="menu" aria-label="Tùy chọn soạn tin" data-i18n-aria-label="agent.composer.more" hidden>
         <button type="button" id="chat-mention" class="agent-menu-item" role="menuitem" title="Đính kèm ngữ cảnh (@)" aria-label="Đính kèm ngữ cảnh (@)" data-i18n-title="agent.mention.button" data-i18n-aria-label="agent.mention.button"><svg class="icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.5"/><path d="M10.5 8v1a2 2 0 0 0 4 0V8a6.5 6.5 0 1 0-2.6 5.2"/></svg><span data-i18n="agent.mention.button">Đính kèm ngữ cảnh (@)</span></button>
         <select id="chat-model" class="agent-model" aria-label="Model" data-i18n-aria-label="agent.model.label" hidden></select>
       </div>
@@ -1122,10 +1122,10 @@
           <option value="medium" data-i18n="agent.effort.medium">Suy luận: Vừa</option>
           <option value="high" data-i18n="agent.effort.high">Suy luận: Cao</option>
         </select>
-        <button type="button" id="chat-composer-more-btn" class="agent-icon-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="chat-composer-more-menu" aria-label="Tùy chọn soạn tin" title="Tùy chọn soạn tin"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="12.5" cy="8" r="1.2"/></svg></button>
+        <button type="button" id="chat-composer-more-btn" class="agent-icon-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="chat-composer-more-menu" aria-label="Tùy chọn soạn tin" title="Tùy chọn soạn tin" data-i18n-title="agent.composer.more" data-i18n-aria-label="agent.composer.more"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="12.5" cy="8" r="1.2"/></svg></button>
         <span class="agent-composer-spacer"></span>
         <button type="submit" id="chat-send" class="agent-send" title="Gửi (Enter)" aria-label="Gửi (Enter)" data-i18n-title="agent.send" data-i18n-aria-label="agent.send"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3M4 7l4-4 4 4"/></svg></button>
-        <button type="button" id="chat-stop" class="agent-stop" title="Dừng tác vụ AI" aria-label="Dừng tác vụ AI" data-i18n-title="agent.stop" hidden><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5" fill="currentColor"/></svg></button>
+        <button type="button" id="chat-stop" class="agent-stop" title="Dừng tác vụ AI" aria-label="Dừng tác vụ AI" data-i18n-title="agent.stop" data-i18n-aria-label="agent.stop" hidden><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5" fill="currentColor"/></svg></button>
       </div>
     </form>
   </aside>

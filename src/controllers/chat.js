@@ -612,8 +612,8 @@ export function setupChat({
         main.type = "button"
         main.append(element("span", "agent-model-option-name", entry.label))
         const caps = element("span", "agent-model-caps")
-        if (provider.capabilities?.tools) caps.append(element("span", "agent-model-cap", "Tools"))
-        if (supportsReasoningEffort(settings.provider, entry.value)) caps.append(element("span", "agent-model-cap", "Think"))
+        if (provider.capabilities?.tools) caps.append(element("span", "agent-model-cap", t("agent.cap.tools")))
+        if (supportsReasoningEffort(settings.provider, entry.value)) caps.append(element("span", "agent-model-cap", t("agent.cap.think")))
         if (caps.children?.length || caps.childElementCount) main.append(caps)
         main.onclick = () => {
           applySelectedModel(entry.value)
