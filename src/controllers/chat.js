@@ -33,13 +33,13 @@ import { createTimeline, finishTimeline, groupTimelineTools, reduceTimeline, res
 import { SLASH_COMMANDS, parseSlashCommand } from "../agent-commands.js"
 import { renderMarkdownInto } from "../agent-markdown.js"
 import { createTurnRecorder } from "../agent-replay.js"
-import { BUILTIN_SKILLS, getSkill, loadSkillPrefs, resolveSkillPrompt, saveSkillPrefs } from "../agent-skills.js"
+import { BUILTIN_SKILLS } from "../agent-skills.js"
 import { createAgentTools } from "../agent-tools.js"
 import { setupToolManager } from "./tool-manager.js"
 import { createAgentSession } from "../agent-session.js"
 import { createAgentTurn } from "../agent-turn.js"
+import { agentModes, agentModeOptions, createAgentComposer } from "../agent-composer.js"
 import { pageLayers } from "../layers.js"
-import { selectedUnavailableModel } from "../model-config.js"
 import { PROVIDER_BRIDGE_CODES, providerCredentialsInMain } from "../provider-bridge.js"
 import { providerLabel, resolveProvider } from "../provider-registry.js"
 import { supportsReasoningEffort } from "../reasoning-effort.js"
@@ -49,49 +49,12 @@ import { translationMemoryScope } from "../translation-memory.js"
 import { diffWords } from "../text-diff.js"
 import { translate } from "../i18n.js"
 
-const searchStorageKey = "khung-thoai-search-config"
-const modeStorageKey = "khung-thoai-agent-mode"
-const recentModelsStorageKey = "khung-thoai-agent-recent-models"
-const favoriteModelsStorageKey = "khung-thoai-agent-favorite-models"
 const collapseResponseChars = 1400
 const collapseResponseLines = 24
 
-export const agentModes = Object.freeze(["ask", "edit", "agent", "plan"])
-
-/**
- * Harness options of each composer mode. Ask is read-only, Edit may write but only inside the
- * scope its context chips resolve to, Agent runs the full multi-step tool loop, and Plan surveys
- * read-only and proposes a plan that needs approval before anything executes.
- */
-export function agentModeOptions(mode) {
-  switch (mode) {
-    case "ask":
-      return { allowEdits: false, planMode: false, scoped: false }
-    case "edit":
-      return { allowEdits: true, planMode: false, scoped: true }
-    case "plan":
-      return { allowEdits: false, planMode: true, scoped: false }
-    default:
-      return { allowEdits: true, planMode: false, scoped: false }
-  }
-}
-
-function loadMode() {
-  try {
-    const saved = globalThis.localStorage?.getItem(modeStorageKey)
-    return agentModes.includes(saved) ? saved : "agent"
-  } catch {
-    return "agent"
-  }
-}
-
-function saveMode(mode) {
-  try {
-    globalThis.localStorage?.setItem(modeStorageKey, mode)
-  } catch {
-    // Ignore storage access errors.
-  }
-}
+// The mode vocabulary and its harness options live in the pure composer module (frozen contract §5);
+// they are re-exported here so existing consumers of the controller keep their import surface.
+export { agentModes, agentModeOptions }
 
 const now = () => globalThis.performance?.now?.() ?? Date.now()
 
@@ -243,7 +206,9 @@ export function setupChat({
   })
   let activeTurnEl = null
   let activeTimeline = null
-  let mode = loadMode()
+  // Composer/picker state (mode, search config, skill prefs, model lists, effort decisions) lives in
+  // the pure module; the controller keeps only the DOM wiring around it.
+  const composer = createAgentComposer()
   // Explicit @-mention chips waiting for the next message.
   let attachedKinds = []
   // The implicit current-page chip stays dismissed only for the page it was dismissed on.
@@ -285,38 +250,23 @@ export function setupChat({
     setStatus(turns.isActive() ? t("agent.status.busyTurn") : t("agent.status.busyProject"))
   }
 
-  function loadSearchConfig() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(searchStorageKey) || "null")
-      if (!saved || typeof saved !== "object") return
-      if (["auto", "tavily", "searxng"].includes(saved.provider)) providerSelect.value = saved.provider
-      if (typeof saved.searchUrl === "string") searchUrlInput.value = saved.searchUrl
-    } catch {
-      // Ignore storage access errors.
-    }
-  }
-
+  // Search/web configuration persistence lives in the pure composer module; the controller only
+  // moves values between the module and the fields.
   function saveSearchConfig() {
-    try {
-      localStorage.setItem(
-        searchStorageKey,
-        JSON.stringify({
-          provider: providerSelect.value,
-          searchUrl: searchUrlInput.value.trim(),
-        }),
-      )
-    } catch {
-      // Ignore storage access errors.
-    }
+    composer.saveSearchConfig({ provider: providerSelect.value, searchUrl: searchUrlInput.value.trim() })
   }
 
   function syncSearchFields() {
-    const searchMode = providerSelect.value
-    byId("chat-search-url-field").hidden = searchMode !== "searxng"
-    byId("chat-search-key-field").hidden = searchMode !== "tavily"
+    const fields = composer.searchFieldVisibility(providerSelect.value)
+    byId("chat-search-url-field").hidden = !fields.urlField
+    byId("chat-search-key-field").hidden = !fields.keyField
   }
 
-  loadSearchConfig()
+  const savedSearch = composer.loadSearchConfig()
+  if (savedSearch) {
+    if (savedSearch.provider) providerSelect.value = savedSearch.provider
+    if (typeof savedSearch.searchUrl === "string") searchUrlInput.value = savedSearch.searchUrl
+  }
   syncSearchFields()
   providerSelect.onchange = () => {
     syncSearchFields()
@@ -325,7 +275,7 @@ export function setupChat({
   searchUrlInput.onchange = saveSearchConfig
 
   function persistSkill() {
-    saveSkillPrefs({
+    composer.persistSkillPrefs({
       skillId: skillSelect.value,
       customInstructions: skillCustomInput?.value || "",
     })
@@ -346,37 +296,32 @@ export function setupChat({
 
   // Populate & persist genre Skills.
   if (skillSelect) {
-    const savedSkill = loadSkillPrefs()
+    const savedSkill = composer.skillPrefs()
     renderSkillOptions(savedSkill.skillId)
     if (skillCustomInput) skillCustomInput.value = savedSkill.customInstructions
     skillSelect.onchange = persistSkill
     if (skillCustomInput) skillCustomInput.onchange = persistSkill
   }
 
-  function readSkillPrompt() {
-    return resolveSkillPrompt(skillSelect?.value || "default", skillCustomInput?.value || "")
-  }
-
   function readSearchConfig() {
-    return {
+    return composer.searchConfigForRequest({
       provider: providerSelect.value,
-      searchUrl: searchUrlInput.value.trim(),
-      searchApiKey: searchKeyInput.value.trim(),
-    }
+      searchUrl: searchUrlInput.value,
+      searchApiKey: searchKeyInput.value,
+    })
   }
 
   function readAgentSettings() {
     const effortValue = composerEffort && !composerEffort.hidden ? composerEffort.value : readEffort()
-    const base = { ...readTranslationSettings(), effort: effortValue }
     // The desktop keeps the keys in the OS vault and main attaches them, so the password fields are
     // never read into a request here. A browser has no vault and uses the value on screen, in memory
     // only, which is the same shape the harness already accepts.
-    if (providerCredentialsInMain()) return base
-    return {
-      ...base,
-      key: byId("gemini-key").value.trim(),
-      apiKey: byId("llm-key").value.trim(),
-    }
+    return composer.assembleAgentSettings({
+      translationSettings: readTranslationSettings(),
+      effort: effortValue,
+      credentialsInMain: providerCredentialsInMain(),
+      readOnScreenKeys: () => ({ key: byId("gemini-key").value.trim(), apiKey: byId("llm-key").value.trim() }),
+    })
   }
 
   // Every paid call in this panel is booked against the project ledger, so the soft budget and the
@@ -396,54 +341,21 @@ export function setupChat({
   }
 
   function providerModelField() {
-    switch (readTranslationSettings()?.provider) {
-      case "gemini": return byId("gemini-model")
-      case "anthropic": return byId("anthropic-model")
-      case "chatgpt": return byId("chatgpt-model")
-      default: return null
-    }
+    const fieldId = composer.modelFieldId(readTranslationSettings()?.provider)
+    return fieldId ? byId(fieldId) : null
   }
 
   // A project opened from another machine can keep a model this catalogue does not list; the id
   // stays on the picker marked unavailable, and no paid call may leave with it until the user
   // chooses a listed model. Returns the blocked model id after reporting it, or null.
   function blockedUnavailableModel() {
-    const model = selectedUnavailableModel(providerModelField())
+    const model = composer.blockedModel(providerModelField())
     if (!model) return null
     setStatus(t("settings.model.unavailableNotice", { model }))
     return model
   }
 
-  function loadModelListPref(key) {
-    try {
-      const parsed = JSON.parse(globalThis.localStorage?.getItem(key) || "[]")
-      return Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string" && item.trim()) : []
-    } catch {
-      return []
-    }
-  }
-
-  function saveModelListPref(key, list) {
-    try {
-      globalThis.localStorage?.setItem(key, JSON.stringify(list.slice(0, 12)))
-    } catch {
-      // Ignore storage quota errors.
-    }
-  }
-
-  function recordRecentModel(value) {
-    if (!value) return
-    const next = [value, ...loadModelListPref(recentModelsStorageKey).filter((item) => item !== value)].slice(0, 6)
-    saveModelListPref(recentModelsStorageKey, next)
-  }
-
-  function toggleFavoriteModel(value) {
-    if (!value) return
-    const current = loadModelListPref(favoriteModelsStorageKey)
-    const next = current.includes(value) ? current.filter((item) => item !== value) : [value, ...current]
-    saveModelListPref(favoriteModelsStorageKey, next)
-  }
-
+  // Model-list prefs (recents, favorites) are owned by the pure composer module.
   let cachedModelOptions = []
   let modelPopoverActive = 0
 
@@ -456,7 +368,7 @@ export function setupChat({
   function applySelectedModel(value) {
     if (!modelSelect) return
     modelSelect.value = value
-    recordRecentModel(value)
+    composer.recordRecentModel(value)
     const provider = readTranslationSettings()?.provider
     if (provider === "openai") {
       applyModel?.(value)
@@ -490,18 +402,16 @@ export function setupChat({
     const settings = readTranslationSettings() ?? {}
     const providerId = settings.provider || "gemini"
     const provider = resolveProvider(settings)
-    const rawModel = providerId === "openai"
-      ? (settings.llmModel || modelSelect?.value || "")
-      : (providerModelField()?.value || modelSelect?.value || "")
-    const resolvedModel = (!rawModel || rawModel === "auto")
-      ? (provider?.models?.resolve?.(settings)?.[0] ?? rawModel)
-      : rawModel
-    const supported = supportsReasoningEffort(providerId, resolvedModel)
-    composerEffort.hidden = !supported
-    if (supported) {
-      const current = settingsEffort ? settingsEffort.value : readEffort()
-      if (composerEffort.value !== current) composerEffort.value = current || ""
-    }
+    const decision = composer.resolveComposerEffort({
+      providerId,
+      settings,
+      fieldValue: providerModelField()?.value,
+      selectValue: modelSelect?.value,
+      resolveDefaultModel: () => provider?.models?.resolve?.(settings)?.[0],
+      currentEffort: settingsEffort ? settingsEffort.value : readEffort(),
+    })
+    composerEffort.hidden = !decision.supported
+    if (decision.supported && composerEffort.value !== decision.effort) composerEffort.value = decision.effort
   }
 
   if (composerEffort) {
@@ -519,8 +429,8 @@ export function setupChat({
     const provider = resolveProvider(settings)
     const providerName = providerLabel(settings, "badge")
     const query = String(modelSearchInput?.value ?? "").trim().toLowerCase()
-    const favorites = new Set(loadModelListPref(favoriteModelsStorageKey))
-    const recent = loadModelListPref(recentModelsStorageKey)
+    const favorites = new Set(composer.favoriteModels())
+    const recent = composer.recentModels()
     const currentVal = modelSelect?.value ?? ""
 
     const matches = cachedModelOptions.filter((entry) => {
@@ -570,7 +480,7 @@ export function setupChat({
         favBtn.setAttribute("aria-pressed", favorites.has(entry.value) ? "true" : "false")
         favBtn.onclick = (event) => {
           event.stopPropagation()
-          toggleFavoriteModel(entry.value)
+          composer.toggleFavoriteModel(entry.value)
           renderModelPopoverList()
         }
 
@@ -738,7 +648,7 @@ export function setupChat({
   // ---- Modes ---------------------------------------------------------------------------------
 
   function setMode(next, { persist = true } = {}) {
-    mode = agentModes.includes(next) ? next : "agent"
+    const mode = composer.setMode(next, { persist })
     for (const [key, button] of modeButtons) {
       if (!button) continue
       const active = key === mode
@@ -747,7 +657,6 @@ export function setupChat({
       button.dataset.active = active ? "true" : "false"
     }
     panel.dataset.mode = mode
-    if (persist) saveMode(mode)
     renderAttachments()
   }
 
@@ -993,7 +902,7 @@ export function setupChat({
         },
       }))
     }
-    if (mode === "edit") {
+    if (composer.getMode() === "edit") {
       const scope = resolveMentionScope(attachedKinds, snapshot, { implicit: implicitPageKinds(snapshot) })
       const counts = describeScope(scope)
       const hint = element("span", scope.empty ? "agent-scope empty" : "agent-scope")
@@ -1287,7 +1196,7 @@ export function setupChat({
         setStatus(t("agent.plan.waitProject"))
         return
       }
-      if (!agentModeOptions(mode).allowEdits && !agentModeOptions(mode).planMode) {
+      if (!agentModeOptions(composer.getMode()).allowEdits && !agentModeOptions(composer.getMode()).planMode) {
         setStatus(t("agent.plan.needsEdits"))
         return
       }
@@ -2168,7 +2077,7 @@ export function setupChat({
     restoredTodosView?.root.remove()
     restoredTodosView = null
     if (!Array.isArray(todos) || !todos.length) return
-    restoredTodosView = createTimelineView(messagesEl, mode)
+    restoredTodosView = createTimelineView(messagesEl, composer.getMode())
     restoredTodosView.apply({ type: "todos", todos })
     restoredTodosView.finish({ status: "completed" })
     if (emptyEl) emptyEl.hidden = true
@@ -2745,7 +2654,7 @@ export function setupChat({
 
     if (blockedUnavailableModel()) return false
 
-    const turnMode = options.modeOverride ?? mode
+    const turnMode = options.modeOverride ?? composer.getMode()
     const harnessOptions = agentModeOptions(turnMode)
     const attach = options.attach !== false
     const snapshot = mentionSnapshot()
@@ -2786,7 +2695,7 @@ export function setupChat({
     message = promptText,
     kinds = [],
     scope = null,
-    turnMode = mode,
+    turnMode = composer.getMode(),
     allowEdits = true,
     planMode = false,
     continuation = null,
@@ -2908,7 +2817,7 @@ export function setupChat({
         planMode,
         mode: turnMode,
         confirmBulkEdits,
-        skillPrompt: getSkill(skillSelect?.value || "default").prompt,
+        skillPrompt: composer.activeSkill(skillSelect?.value).prompt,
         customUserSkillText: skillCustomInput?.value || "",
         projectMemory: loadAgentMemory(turnProjectId),
         budgetPreset: toolManager.readBudgetPreset(),
@@ -3131,7 +3040,7 @@ export function setupChat({
     }
   }
 
-  setMode(mode, { persist: false })
+  setMode(composer.getMode(), { persist: false })
   syncBusyControls()
   refreshContext()
 
@@ -3173,11 +3082,11 @@ export function setupChat({
       if (!session.getHistory().length) renderWelcome()
       refreshContext()
       renderSkillOptions(skillSelect?.value || "default")
-      setMode(mode, { persist: false })
+      setMode(composer.getMode(), { persist: false })
       syncBusyControls()
       syncComposerEffort()
       toolManager.refresh()
     },
-    getActiveSkill: () => getSkill(skillSelect?.value || "default"),
+    getActiveSkill: () => composer.activeSkill(skillSelect?.value),
   }
 }
