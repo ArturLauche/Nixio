@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { translate } from "../src/i18n.js"
+import { providerLabel } from "../src/provider-registry.js"
 
 // Characterisation of the contract §10 page-12 three-frame finish-line scenario against the real
 // chat controller. Every golden value below is pinned from current behavior at branch base; target
@@ -374,7 +375,7 @@ function installShortenProvider(harness, { extraCalls = [] } = {}) {
   return { calls, providerCalls }
 }
 
-test("page-12 fixture selects b1..b3 and renders page + count scope (not frame ids or model) on the turn", async (t) => {
+test("page-12 fixture selects b1..b3 and the target bars name the frames, the scope and the model (F-8)", async (t) => {
   const harness = await createHarness(t)
   assert.equal(harness.pages.length, 13)
   assert.equal(harness.selectedPage().id, "p12")
@@ -383,10 +384,25 @@ test("page-12 fixture selects b1..b3 and renders page + count scope (not frame i
   assert.equal(harness.p13().boxes.length, 1)
   assert.deepEqual([...harness.state.selectedBoxIds], ["b1", "b2", "b3"])
 
+  // F-8 scope/model visibility (DELIBERATE CHANGE per docs/agent-contracts.md §10, flipped in
+  // Phase 2 dock slice 2): the bars previously rendered only "Tr.12 · 12.png / 3 khung đã chọn" —
+  // a page label plus a bare count, with no frame identities and no model (the model rode only on
+  // the composer controls and the provider request URL). Now a multi-selection names the frames
+  // themselves ("Khung 1, 2, 3" — the same 1-based names the review rows use), and the transcript
+  // turn bar additionally names the model that will run the turn, appended last. The composer
+  // context bar deliberately keeps no model part: the model already rides its own controls there,
+  // and test/chat-controller.test.js pins that bar's exact parts. Expectations for the new keys
+  // go through translate() so the pin holds both before and after the orchestrator commits the
+  // locale strings (a missing key falls back to the key itself on both sides).
+  const frameList = translate("vi", "agent.target.frameList", { list: "1, 2, 3" })
+  const modelPart = translate("vi", "agent.target.model", {
+    model: providerLabel({ provider: "gemini", model: MODEL_ID }, "badge"),
+  })
+
   const targetBar = byClass(harness.byId("chat-panel"), "agent-context-target")[0]
   assert.ok(targetBar, "the composer context target bar is rendered")
-  assert.equal(targetBar.title, "Tr.12 · 12.png / 3 khung đã chọn")
-  assert.deepEqual(targetBar.children.map((node) => node.textContent), ["Tr.12 · 12.png", "3 khung đã chọn"])
+  assert.equal(targetBar.title, `Tr.12 · 12.png / ${frameList}`)
+  assert.deepEqual(targetBar.children.map((node) => node.textContent), ["Tr.12 · 12.png", frameList])
   assert.equal(targetBar["aria-label"], "Ngữ cảnh Agent")
 
   installShortenProvider(harness)
@@ -396,15 +412,15 @@ test("page-12 fixture selects b1..b3 and renders page + count scope (not frame i
   const turn = byClass(harness.byId("chat-messages"), "chat-turn").at(-1)
   const turnTarget = byClass(turn, "agent-turn-target")[0]
   assert.ok(turnTarget, "each transcript turn renders an agent-turn-target header")
-  assert.equal(turnTarget.title, "Tr.12 · 12.png / 3 khung đã chọn")
-  assert.deepEqual(turnTarget.children.map((node) => node.textContent), ["Tr.12 · 12.png", "3 khung đã chọn"])
-  assert.doesNotMatch(turnTarget.title, /b4|Khung 4|4 khung/)
+  // Scalar properties only (textContent/title/length): a failing deepEqual on fake-DOM nodes hangs
+  // the runner inspecting cyclic parentNode graphs.
+  assert.equal(turnTarget.children.length, 3, "page + frame identities + model")
+  assert.deepEqual(turnTarget.children.map((node) => node.textContent), ["Tr.12 · 12.png", frameList, modelPart])
+  assert.equal(turnTarget.title, ["Tr.12 · 12.png", frameList, modelPart].join(" / "))
+  assert.doesNotMatch(turnTarget.title, /b4|Khung 4|4 khung/, "the unselected fourth frame is never named")
 
-  // Scope visibility today names the page and the number of selected frames, not their ids/box
-  // numbers, and the model is not part of the transcript turn target at all.
-  // DELIBERATE CHANGE (see docs/agent-contracts.md §10): current `.agent-turn-target` renders only
-  // "Tr.12 · 12.png / 3 khung đã chọn" (no b1/b2/b3 identity, no model id; model lives on the composer
-  // model controls/provider URL); target sender sees which three frames, which model, which scope.
+  // The user bubble still carries only the prompt; the model name reaches the sender on the turn
+  // bar itself and on the provider request URL, not inside the message text.
   const userBubble = byClass(harness.byId("chat-messages"), "chat-msg user").at(-1)
   assert.match(textOf(userBubble), new RegExp(SHORTEN_PROMPT))
   assert.doesNotMatch(textOf(userBubble), new RegExp(MODEL_ID))

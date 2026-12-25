@@ -36,6 +36,7 @@ import { createAgentTools } from "../agent-tools.js"
 import { setupToolManager } from "./tool-manager.js"
 import { createAgentSession } from "../agent-session.js"
 import { createAgentTurn } from "../agent-turn.js"
+import { frameListLabel, modelLabel, selectedFrameNumbers } from "../agent-turn-target.js"
 import { agentModes, agentModeOptions, createAgentComposer } from "../agent-composer.js"
 import { createStreamPreview, createTailFollower, nextHistoryIndex, planEditResend, planPersistedSession, planRestoredTodos } from "../agent-transcript.js"
 import {
@@ -733,19 +734,31 @@ export function setupChat({
     const labels = [pageLabel(index + 1, page.name)]
     const boxes = page.boxes ?? []
     const boxIndex = boxes.findIndex((box) => box.id === boxId || (!boxId && boxIds?.has(box.id)))
-    const count = boxIds ? boxes.filter((box) => boxIds.has(box.id)).length : 0
-    if (count > 1) labels.push(t("agent.target.frames", { count }))
+    // F-8: a multi-selection names the frames themselves instead of only counting them, so the
+    // sender sees which frames the turn acts on before sending. The numbers are 1-based page
+    // positions — the same names frameLabel and the review rows use ("Khung 1").
+    const frameNumbers = selectedFrameNumbers(boxes, boxIds)
+    if (frameNumbers.length > 1) labels.push(frameListLabel(frameNumbers, t))
     else if (boxIndex >= 0) labels.push(frameLabel(boxIndex + 1, boxes[boxIndex].text))
     const layer = layerId && pageLayers(page).find((item) => item.id === layerId)
     if (layer) labels.push(layerLabel(layer.name))
     return labels
   }
 
-  function editorTarget() {
+  function editorTarget({ withModel = false } = {}) {
     const index = currentPageIndex()
-    return contextLabels(state.pages?.[index], index, {
+    const labels = contextLabels(state.pages?.[index], index, {
       boxId: state.boxId, boxIds: state.selectedBoxIds, layerId: state.layerId,
     })
+    // F-8: the transcript turn bar also names the model that will run the turn — the same badge
+    // string refreshModelBadge shows on the composer (provider + model name only; no credential
+    // material is read for this display). The composer context bar keeps its current parts: the
+    // model already rides its own controls there.
+    if (withModel) {
+      const model = modelLabel(providerLabel(readTranslationSettings(), "badge"), t)
+      if (model) labels.push(model)
+    }
+    return labels
   }
 
   function setTarget(node, parts) {
@@ -2854,7 +2867,8 @@ export function setupChat({
 
     const turnEl = element("div", "chat-turn")
     turnEl.dataset.mode = turnMode
-    const turnTarget = editorTarget()
+    // F-8: the turn bar names the frames and the model the turn runs with, captured at send time.
+    const turnTarget = editorTarget({ withModel: true })
     const turnTargetEl = element("div", "agent-turn-target")
     setTarget(turnTargetEl, turnTarget)
     turnEl.append(turnTargetEl)
