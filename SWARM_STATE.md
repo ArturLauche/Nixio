@@ -1,0 +1,97 @@
+# SWARM_STATE.md — Nixio agent harness refactor & AI workspace redesign
+
+System of record for the swarm run. Updated after every merge and at least every 30 min.
+Orchestrator: Mistral Vibe / mistral-5-0-flash (thinking=max, mode=auto-approve, runtimeMode=full-access).
+Integration branch: `feat/agent-workspace-refactor` (== main @ f5ddae8 at run start).
+
+## 0. Preflight record (measured, not assumed)
+
+### Roles / models / effort (verified via orchestrator_capabilities live catalog)
+
+| Role | Assignment | Verified provider instance | Verified model | Options | Status |
+|---|---|---|---|---|---|
+| Orchestrator | Mistral 5 Flash Max, Mistral Vibe | `acpRegistry_mistral_vibe` | `mistral-5-0-flash` | thinking=max, mode=auto-approve | OK (this thread) |
+| Writer (default) | Kimi K3.2 Flash Max, Codebuddy | `acpRegistry_codebuddy_code` | `kimi-k3.2-flash` | thought_level=max, mode=fullAccess | OK in catalog |
+| Writer (fallback 2) | Mistral 5 Flash Max | `acpRegistry_mistral_vibe` | `mistral-5-0-flash` | thinking=max | OK in catalog |
+| Writer (fallback 3, frontend only) | Hy 4.1 Flash free high, OpenCode | `opencode` | `opencode/hy4-flash-free` | variant=high | OK in catalog |
+| Verifier | fresh Mistral 5 Flash Max, read-only | `acpRegistry_mistral_vibe` | `mistral-5-0-flash` | thinking=max | OK in catalog |
+| Final review (frontend/UX, advisory) | Hy 4.1 Flash free high, OpenCode | `opencode` | `opencode/hy4-flash-free` | variant=high | OK in catalog |
+| Scout (read-only) | Mistral 5 Flash | `acpRegistry_mistral_vibe` | `mistral-5-0-flash` | thinking=high | dispatched |
+
+Disabled providers (cannot run children): claudeAgent, cursor, grok, antigravity, muse, pi.
+Muse escalation path is therefore NOT available in this environment; escalations go to the user directly in-thread.
+
+### Permission modes
+
+- Parent runtimeMode: `full-access`; inherited option mode=auto-approve.
+- Delegates inherit parent modes unless overridden; writers get Codebuddy `mode=fullAccess` to match parent full-access. Verified per delegate_task result at dispatch time; any mismatch stops the lane.
+
+### Machine (measured)
+
+- Node v22.24.0 (engines: >=22.12.0 OK), npm 12.2.3
+- CPU: 4 cores → writers = min(4, floor(4/2)) = 2; RAM 7.8 GiB < 16 GiB → **writer concurrency capped at 2**
+- RAM: 7.8 GiB total, 6.2 GiB free at start; Swap: 0 B (none) — memory pressure rule applies: halve concurrency on any build termination/swap sign
+- Heavy-job semaphores: max 2 concurrent npm test/build, max 1 Playwright/browser run, max 1 install/lockfile change
+
+### Repo state
+
+- Main checkout `/data/workspace/Nixio`: branch `main` @ f5ddae8, **uncommitted modification to `package-lock.json`** (someone's local npm install artifact: adds engines field, bumps @isaacs/nonrecursive-glob-match 1.1.0→1.1.11). NOT ours — preserved, untouched, not committed/stashed.
+- Orchestrator worktree: `/data/home/.t3-instabox/48c120360e08d9bf40f082028158cd08/worktrees/Nixio/feat-agent-workspace-refactor`, branch `feat/agent-workspace-refactor` @ f5ddae8, clean, == origin/main.
+- Remote: https://github.com/wiothemilo-lang/Nixio
+- Reference point 143ae72 (PR #226) is the parent of HEAD f5ddae8 (PR #227, Go-first native desktop workstation). Brief's file references verified against HEAD: src/controllers/chat.js = 3215 lines, src/agent-tools.js = 2357 lines — matches brief.
+- Stable app line is Electron + C#/.NET worker; Go-native desktop (Gio) is a separate in-development branch, NOT cutover. This run targets the Electron/vanilla-ESM line only.
+
+### Baseline commands (Phase 0, measured at f5ddae8)
+
+- `npm ci`: exit 0, 84 packages, 2s. npm audit reports 2 vulnerabilities (1 low, 1 critical) — deferred side quest SQ-1.
+- `npm test`: **1782 tests, 1735 pass, 47 skipped, 0 fail**, duration 10.4s. Matches AGENTS.md baseline exactly (47 skips = 46 native/worker + 1 benchmark fixture, expected without .NET worker). No pre-existing failures.
+- `npm run build`: exit 0, built in 611ms. Pre-existing warning: agent chunk 1062 kB > 500 kB (recorded, not a failure).
+- `npm run eval:agent`: **35/35 cases passed**, all fixture gates passed, simulated tokens reported (59430 prompt + 2097 output), $0.00678180 at fixture test rates (synthetic, not real pricing).
+- Baseline verdict: GREEN. All green numbers above are the reference for every later gate.
+
+### Ports / cleanup procedure
+
+- No dev servers needed for unit/eval runs (node:test). Playwright/visual runs: assigned per-worktree port namespace 4200+worktreeIndex when needed.
+- Cleanup: writers commit per slice (never stash); worktrees removed via `git worktree remove` after merge; background processes stopped via process tools; temp files under worktree tmp/ removed at slice end.
+
+## 1. Plan (short version)
+
+Finish line: page-12 three-frame scenario works end-to-end with simulated provider (select 3 frames → Ctrl/Cmd+I → shorten dialogue → review old/new on correct bubbles incl. overflow → keep 2, drop 1 → apply exactly 2 with one confirmation → one undo restores exactly those 2 → page switch does not retarget), contracts preserved, verification set green or held with reasons.
+
+- **Phase 0 (now)**: preflight ✓(mostly), baseline suite, 3 read-only scouts (harness flow map, test inventory, UI audit), smoke slice through full pipeline, characterisation tests + page-12 fixture with simulated provider, contract freeze.
+- **Phase 1**: harness split — session mgmt, run lifecycle, pipeline, tools by group; max 2 writers (machine cap), disjoint file ownership, merge queue with integration gate per slice.
+- **Phase 2**: one complete flow (select→send→draft→preview→review→undo), then dock slices (shell/composer, review strip, progress line, responsive/i18n/IME). Locale files orchestrator-owned.
+- **Phase 3**: verification lenses (contracts, test gaps, security/secrets, UX/i18n/a11y, performance), docs update, final review (Mistral verifier + Hy advisory).
+
+## 2. Survey findings (3 scouts, completed, handoffs in orchestrator scratchpad)
+
+- **S-A flow map**: setupChat (chat.js:152, 3215 ln giant closure) → sendPrompt:2703 → runTurn:2811 → runAgentTurn (agent-harness.js:204) → step loop → executeToolBatch (agent-pipeline.js:190) → registry dispatch (tool-registry.js:251, fail-closed). Review via createReviewSession (agent-review.js:347) + applyAcceptedChanges:635 + checkpoint. History via chat-storage.js:58. Replay via agent-replay.js. Cancellation: stop → activeController.abort() → signal → checkActive → provider → pipeline fuseSignals. Panel close does NOT abort turn (correct per brief). Caps: HARD_MAX_STEPS=24, HARD_MAX_TOOL_CALLS=100; presets compact 6/20, balanced 10/40, thorough 18/80; maxParallel=4; reviewConfirmThreshold=20.
+- **KEY contract finding**: conversationId = `conv_${turnProjectId || "default"}` (chat.js:2944) — derived only from projectId; two conversations in one project are NOT distinguishable. Confirms brief 03.B hypothesis; fix planned in Phase 1/2 with migration + tests.
+- **S-B test inventory**: strong existing coverage (chat-controller 45 tests, agent-harness, agent-review, tool-registry, agent-replay, provider suite). Eval corpus 35 cases (29 agent + 6 translate) via createSimulatedProvider (fetch swap + scripted replies + stub registry, scripts/agent-eval.mjs:116). Coverage floor 25% per controller file. GAPS to fill with characterisation tests BEFORE refactor: (1) A→B→A switch mid-stream, (2) two live conversations in one project, (3) retry not repeating writes, (4) controller-level cancellation mid-SSE sequence, (5) page-switch not retargeting review. COVERED already: duplicate-send, undo of apply batch.
+- **S-C UI audit**: #chat-panel = header (36px, MET) + chat-log (empty state has 7 suggestions; target ≤3 context-dependent) + status row (4 spans; target single progress line) + composer (mode radiogroup + model + effort selects; target compact final row). Review UI = full card in log (renderReviewCard chat.js:1611-1740); persistent review strip MISSING. agent-panel.css 2177 ln, ZERO container queries (target requires them). workbench-layout: agentMin 300 / default 380 / max 720, canvasMin 420, overlay below 1200. Ctrl/Cmd+I in workbench.js:968. IME guard exists (chat.js:1217 etc.). Esc closes popovers first.
+
+## 2a. Task board
+
+| ID | Slice | Owner | Model | Status | Branch/SHA | Gate |
+|---|---|---|---|---|---|---|
+| S-A | Scout: harness flow map | scout-a | mistral-5-0-flash/high | completed | — | read-only handoff received |
+| S-B | Scout: test inventory | scout-b | mistral-5-0-flash/high | completed | — | read-only handoff received |
+| S-C | Scout: UI audit | scout-c | mistral-5-0-flash/high | completed | — | read-only handoff received |
+| SM-1 | Smoke slice = characterisation test: resolveExecutionBudget + caps (new test file only) | writer-1 | kimi-k3.2-flash/max | dispatched | swarm/sm1-budget-char | pending |
+
+## 3. Merge queue
+
+(empty — nothing integrated yet)
+
+## 4. Decisions / deferred side quests
+
+- SQ-1: npm audit 2 vulnerabilities (1 low, 1 critical) in devDependency tree. Deferred: dependency upgrades out of scope per run rules; smallest-fix comparison to be written if a slice needs it.
+- Main checkout's uncommitted package-lock.json change: preserved, not ours, excluded from all slices.
+
+## 5. Blockers / quota / incidents
+
+(None yet)
+
+## 6. Evidence table
+
+(pending — fills as slices integrate)
