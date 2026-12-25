@@ -81,8 +81,8 @@ Finish line: page-12 three-frame scenario works end-to-end with simulated provid
 | CH-1 | Characterisation: A→B→A switch mid-stream + two conversations in one project (new test file) | writer-1 | kimi-k3.2-flash/max | MERGED f1d2092 | swarm/ch1-switching | GREEN |
 | CH-2 | Characterisation: controller-level cancel mid-SSE + retry-not-repeating-writes (new test file) | writer-2 | kimi-k3.2-flash/max | MERGED 1ecccae | swarm/ch2-cancel-retry | GREEN |
 | CH-3 | Page-12 three-frame acceptance fixture with simulated provider (finish-line scenario) | writer-1 | kimi-k3.2-flash/max | MERGED e7b3d9a | swarm/ch3-page12-fixture | GREEN (incl. coverage gate) |
-| P1-1 | Phase 1: session-store extraction from chat.js (pure src/agent-session.js + thin wiring; setupChat signature unchanged) | writer-1 | kimi-k3.2-flash/max | dispatched | swarm/p1-1-session | pending |
-| P1-6 | Phase 1 parallel lane: agent-tools.js domain split with registry parity (facade signature unchanged; does not touch chat.js) | writer-2 | kimi-k3.2-flash/max | dispatched | swarm/p1-6-tools-split | pending |
+| P1-1 | Phase 1: session-store extraction from chat.js (pure src/agent-session.js + thin wiring; setupChat signature unchanged) | writer-1 | kimi-k3.2-flash/max | MERGED 8f484ba | swarm/p1-1-session | GREEN |
+| P1-6 | Phase 1 parallel lane: agent-tools.js domain split with registry parity (facade signature unchanged; does not touch chat.js) | writer-2 | kimi-k3.2-flash/max | MERGED b32841f | swarm/p1-6-tools-split | GREEN |
 | P1-2..5 | turn coordination → composer/picker → transcript/streaming → review UI extractions (sequential, after P1-1) | queue | — | queued | — | — |
 | P1-7 | F-1+F-2 run-identity & unsaved-project safety fix (contract §2 update + CH-1 test updates in same slice; brief 03.B pre-authorizes) | queue | — | queued (needs contract change review) | — | — |
 
@@ -94,6 +94,19 @@ Finish line: page-12 three-frame scenario works end-to-end with simulated provid
 | 2 | swarm/ch1-switching | f1d2092 | CH-1: project-switch + conversation identity characterisation (new file, 531 ln, 6 tests) | npm test 1793/1746/0/47 ✓, build ✓ 638ms, eval ✓, diff-check ✓ | ff to f1d2092 |
 | 3 | swarm/ch2-cancel-retry | 1ecccae (rebased from d673c45) | CH-2: cancel mid-SSE + retry characterisation (new file, 509 ln, 4 tests) | npm test 1797/1750/0/47 ✓, build ✓ 586ms, eval ✓, diff-check ✓ | ff to 1ecccae |
 | 4 | swarm/ch3-page12-fixture | e7b3d9a | CH-3: page-12 three-frame acceptance fixture (new file, 577 ln, 4 tests) | npm test 1801/1754/0/47 ✓, build ✓ 780ms, eval ✓, coverage ✓ 83.35% vs 25% floor, diff-check ✓ | ff to e7b3d9a |
+| 5 | swarm/p1-1-session | 8f484ba | P1-1: session store extraction — src/agent-session.js (new, 161 ln, pure) + test/agent-session.test.js (new, 13 tests) + chat.js +38/-75; setupChat signature unchanged | npm test 1814/1767/0/47 ✓, 59/59 characterisation tests unmodified ✓, build ✓, eval ✓, coverage ✓ (chat.js 75.61%, agent-session.js 100%, total 83.33%), diff-check ✓ | ff to 8f484ba |
+| 6 | swarm/p1-6-tools-split | b32841f (rebased from 1859d6e) | P1-6: tool catalog domain split — agent-tools.js 2357→1026 ln + 4 new domain modules (web/editor/lettering/qa) + parity test (4 tests, goldens recorded by running pre-split code: 75 tools ordered triples + SHA-256 + metadata) | npm test 1818/1771/0/47 ✓ (combined with P1-1), build ✓ 525ms, eval 35/35 ✓, coverage ✓, diff-check ✓ | ff to b32841f |
+
+## 3d. PHASE 1 WAVE 1 — INTEGRATED (at b32841f)
+
+- chat.js 3215 → 3178 ln with session state (transcript, rejection log, sync-pending,
+  turn-project resolution) extracted into pure src/agent-session.js (100% line coverage).
+- agent-tools.js 2357 → 1026 ln; tool catalog split into domain factories following the
+  existing pattern; registry parity proven by golden test recorded from running pre-split
+  code; 9 turn-scoped tools deliberately left inline (recorded reason).
+- Combined gate on merged result: 1818 tests / 1771 pass / 47 pre-existing skips / 0 fail;
+  build ✓; eval 35/35 ✓; coverage floors hold ✓. No semantic conflicts between slices.
+- F-1 deliberately preserved by P1-1 (marked in code + tests); P1-7 owns the fix.
 
 ## 3c. PHASE 0 GATE — PASSED (at e7b3d9a)
 
@@ -189,7 +202,37 @@ review: 1 new file, no existing file touched, no goldens weakened).
 
 ## 5. Blockers / quota / incidents
 
-(None yet)
+(None. No quota events, no fallback switches, no wrong-model incidents, no resource
+incidents; writer concurrency held at the machine cap of 2 throughout.)
+
+## 7. Hand-off seed for the next orchestrator thread (context budget reached)
+
+Current head: b32841f on feat/agent-workspace-refactor (local only — nothing pushed, no PR
+opened, per hard rules). Next actions in dependency order:
+1. P1-7 (highest priority): F-1 + F-2 run-identity & unsaved-project safety. Requires
+   docs/agent-contracts.md §2 update + updates to the two F-1 pin tests in
+   test/agent-session.test.js and test/chat-controller-switching.test.js (:499) IN THE SAME
+   SLICE. Brief 03.B pre-authorizes the direction ("do not share history between two
+   unsaved projects"; per-conversation discriminator + versioned migration). F-1 was
+   flagged to the user as a data-integrity escalation (Muse provider disabled here).
+2. P1-2..P1-5: sequential chat.js extractions (turn coordination → composer/picker →
+   transcript/streaming → change-review UI), one writer at a time on chat.js; briefs follow
+   the P1-1 template (see merge #5). P1-1's session store API is the seam to build on.
+3. Phase 2: dock slices per brief §04 (review strip + overflow/"Not checked" = F-7,
+   scope/model visibility = F-8, single progress line, composer final row, container
+   queries; locale files orchestrator-owned — writers hand over strings).
+4. Phase 3: independent verifier thread (fresh mistral-5-0-flash, read-only, reruns
+   checks) + Hy 4.1 Flash (opencode/hy4-flash-free, variant=high) frontend/UX review
+   (advisory) + visual/perf measurement. NOT yet done — all verification so far is
+   orchestrator diff review + gate reruns, recorded honestly as such.
+5. Final handover to user with PR description; push/PR only if the user asks separately.
+
+Mechanics that worked (keep): writer briefs with Own/Read-only/Do-not-touch paths + ≤30-line
+handoff + stop condition; worktree isolation per writer; diff review before every merge;
+rebase slice branch after removing the writer's worktree (remember: `git rebase <upstream>
+<branch>` leaves HEAD on <branch> — switch back before merging); gate on the MERGED result
+(npm test + build + eval:agent + test:coverage when controllers change + git diff --check);
+commit SWARM_STATE.md so writer worktrees (cut from parent head) see it.
 
 ## 6. Evidence table
 
