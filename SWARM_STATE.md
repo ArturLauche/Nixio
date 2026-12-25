@@ -39,6 +39,19 @@ Integration branch: `feat/agent-workspace-refactor` (== main @ f5ddae8 at run st
   13bc34a. Merge queue empty. No writers running. Semaphores respected: no orchestrator-run
   builds/tests while both reviewers hold their worktree lanes.
 
+- 2026-12-25T15:43Z **QUOTA EVENT — Hy 4.1 Flash free circuit-broken (second event of the run).**
+  The Hy frontend/UX review task (`…delegate-task:p3-hy-review-r1`, opencode/hy4-flash-free,
+  variant=high) FAILED immediately with "Free usage limit reached. Connect a provider or subscribe
+  to OpenCode Go to keep going, or switch models." Failure classification: EXTERNAL (provider
+  quota), not incorrect code. Impact: zero — the reviewer died before reading any files. **Per
+  Artur's standing decision (try Hy, if quota-blocked record and rely on fresh Mistral verification
+  rather than stalling): recorded here, and a replacement Mistral 5 Flash Max frontend/UX reviewer
+  dispatched** (`…delegate-task:p3-frontend-review-r1`, acpRegistry_mistral_vibe /
+  mistral-5-0-flash, thinking=max, worktree-isolated, same 5 frontend lenses Hy was briefed on).
+  The technical verifier (`…delegate-task:p3-verifier-r1`) remains running. Hy played no role in
+  writing or reviewing any slice this run (P2-4a was re-routed from Hy to Mistral after the first
+  Hy quota event §5).
+
 ### Thread 3 takeover record (2026-12-25T13:39Z)
 
 - Thread 3 (this thread) took over from thread 2 (mcp:386f4351-fe22-4e88-8fdd-d0ee59d7e0f4) per the
