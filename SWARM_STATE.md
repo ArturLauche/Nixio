@@ -373,6 +373,16 @@ review: 1 new file, no existing file touched, no goldens weakened).
 
 ## 5. Blockers / quota / incidents
 
+- 2026-12-25T~14:56Z **QUOTA EVENT — Hy 4.1 Flash free (OpenCode) circuit-broken.** The P2-4a
+  writer (opencode/hy4-flash-free, variant=high, taskId `…delegate-task:p2-4a-container-queries-r1`)
+  FAILED with "Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep
+  going, or switch models." Failure classification: EXTERNAL (provider quota), not incorrect code.
+  Impact: zero — the writer died before any commits (CSS-only slice, no work entered the merge
+  queue). **Re-routing P2-4a to Mistral 5 Flash Max** per the balance rule (§4): CSS container
+  queries are well-specified, mechanical frontend work — Mistral is sufficient. Hy remains
+  available for Phase 3 frontend/UX review (advisory) if its quota recovers by then; otherwise
+  Phase 3 Hy review is held with reason recorded. This is the first Hy quota event of the run.
+
 - 2026-12-25T14:51Z (management check correction): A management check reported this thread as
   "cancelled since 14:42Z" with P2-2/P2-3 "not integrated." **Verified against git: this is
   incorrect.** Branch `feat/agent-workspace-refactor` @ `a118df8` contains P2-1 (47ba2e9), P2-2
