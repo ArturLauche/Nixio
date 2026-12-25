@@ -1,0 +1,531 @@
+import assert from "node:assert/strict"
+import { registerHooks } from "node:module"
+import test from "node:test"
+import { translate } from "../src/i18n.js"
+import { listProjectConversations, loadProjectChatSession, saveProjectChatSession } from "../src/chat-storage.js"
+
+// Pass-through wrapper around runAgentTurn: chat.js derives runIdentity internally and only exposes
+// conversationId through continuation state on capped turns, so we record the arguments it hands to
+// the harness while executing the real harness unchanged.
+const capturedRuns = []
+const harnessHooks = registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === "../agent-harness.js" || specifier.endsWith("/src/agent-harness.js")) {
+      const resolved = nextResolve(specifier, context)
+      if (!resolved.url.includes("?run-identity-spy")) {
+        const original = `${resolved.url}?run-identity-spy`
+        const source = [
+          `export * from ${JSON.stringify(original)}`,
+          `import { runAgentTurn as originalRunAgentTurn } from ${JSON.stringify(original)}`,
+          "export async function runAgentTurn(options) {",
+          "  globalThis.__chatSwitchCapturedRuns?.push({ runIdentity: options?.runIdentity, isStale: options?.isStale, signal: options?.signal })",
+          "  return originalRunAgentTurn(options)",
+          "}",
+        ].join("\n")
+        return {
+          url: `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`,
+          shortCircuit: true,
+        }
+      }
+    }
+    return nextResolve(specifier, context)
+  },
+})
+test.after(() => harnessHooks.deregister())
+
+function fakeElement(tag = "div") {
+  const listeners = new Map()
+  const element = {
+    tagName: String(tag).toUpperCase(),
+    nodeType: 1,
+    children: [],
+    dataset: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false } },
+    value: "",
+    checked: false,
+    disabled: false,
+    hidden: false,
+    open: false,
+    textContent: "",
+    title: "",
+    href: "",
+    target: "",
+    rel: "",
+    type: "",
+    scrollTop: 0,
+    scrollHeight: 0,
+    focused: false,
+    onclick: null,
+    append(...nodes) { element.children.push(...nodes) },
+    insertBefore(node, before) {
+      const index = element.children.indexOf(before)
+      element.children.splice(index < 0 ? element.children.length : index, 0, node)
+    },
+    replaceChildren(...nodes) { element.children = nodes },
+    appendChild(node) { element.children.push(node); return node },
+    addEventListener(type, handler) { listeners.set(type, handler) },
+    removeEventListener(type) { listeners.delete(type) },
+    dispatch(type, event) { return listeners.get(type)?.(event) },
+    setAttribute(name, value) { element[name] = String(value) },
+    getAttribute(name) { return element[name] },
+    removeAttribute(name) { delete element[name] },
+    querySelectorAll() { return [] },
+    querySelector() { return null },
+    focus() { element.focused = true; globalThis.document.activeElement = element },
+    remove() { element.removed = true },
+    click() { if (!element.disabled) element.onclick?.() },
+    requestSubmit() { element.submitted = true },
+  }
+  return element
+}
+
+function findAll(root, predicate, found = []) {
+  for (const child of root.children || []) {
+    if (predicate(child)) found.push(child)
+    findAll(child, predicate, found)
+  }
+  return found
+}
+
+const byClass = (root, className) => findAll(root, (node) => node.className === className)
+
+function textOf(node) {
+  if (!node) return ""
+  if (node.nodeType === 3) return String(node.textContent || "")
+  return (node.children || []).map(textOf).join("")
+}
+
+function installBrowserGlobals() {
+  const store = new Map()
+  const listeners = new Map()
+  globalThis.document = {
+    createElement: (tag) => fakeElement(tag),
+    createTextNode: (text) => ({ nodeType: 3, textContent: String(text) }),
+    querySelectorAll: () => [],
+    querySelector: () => null,
+    activeElement: null,
+    addEventListener(type, handler) { listeners.set(type, handler) },
+    dispatch(type, event) { return listeners.get(type)?.(event) },
+  }
+  globalThis.localStorage = {
+    getItem: (key) => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, String(value)),
+    removeItem: (key) => store.delete(key),
+  }
+  globalThis.Option = class {
+    constructor(text, value) { this.text = text; this.value = value }
+  }
+  return store
+}
+
+function geminiPayload(parts) {
+  return Promise.resolve({
+    ok: true,
+    status: 200,
+    headers: { get: () => "application/json" },
+    json: async () => ({ candidates: [{ content: { role: "model", parts } }] }),
+  })
+}
+
+const geminiText = (text) => geminiPayload([{ text }])
+
+function streamingResponse() {
+  const encoder = new TextEncoder()
+  let controller = null
+  const body = new ReadableStream({ start(inner) { controller = inner } })
+  const send = (text) => controller.enqueue(encoder.encode(
+    "data: " + JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }) + "\n\n",
+  ))
+  return {
+    body,
+    send,
+    close: () => controller.close(),
+    response: () => Promise.resolve({ ok: true, status: 200, headers: { get: () => "text/event-stream" }, body }),
+  }
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+async function drain() {
+  for (let i = 0; i < 20; i++) await tick()
+}
+
+const switchPendingText = () => translate("vi", "agent.session.switchPending")
+const restoredStatusText = (count) => translate("vi", "agent.session.restored", { count })
+
+async function createHarness({ prepareStorage, projectId = "project-1", pages = [] } = {}) {
+  installBrowserGlobals()
+  prepareStorage?.()
+  capturedRuns.length = 0
+  globalThis.__chatSwitchCapturedRuns = capturedRuns
+
+  const elements = new Map()
+  const byId = (id) => {
+    if (!elements.has(id)) elements.set(id, fakeElement(id))
+    return elements.get(id)
+  }
+  const chips = ["Tra thuật ngữ", "/autofit", "/qc", "Rà xưng hô", "Lập kế hoạch"].map((prompt) => {
+    const chip = fakeElement("button")
+    chip.dataset.chatPrompt = prompt
+    return chip
+  })
+  const panel = byId("chat-panel")
+  panel.querySelectorAll = (selector) => (selector === "[data-chat-prompt]" ? chips : [])
+  byId("gemini-key").value = "test-key"
+  byId("chat-allow-web").checked = false
+  byId("chat-confirm-bulk").checked = true
+  byId("chat-review-changes").checked = true
+
+  let busy = false
+  const fetchCalls = []
+  let fetchHandler = (index) => geminiText(`Phản hồi ${index}`)
+  globalThis.fetch = (url, init) => {
+    fetchCalls.push({ url, init })
+    return fetchHandler(fetchCalls.length - 1, init)
+  }
+
+  const replaySaves = []
+  const notifications = []
+  const state = { pages, projectId, selectedBoxIds: new Set(), boxId: null }
+  const { setupChat } = await import("../src/controllers/chat.js")
+  const chat = setupChat({
+    state,
+    byId,
+    checkpoint(snapshot, meta) { return { id: "edit-1", snapshot, meta } },
+    editorSnapshot: () => ({}),
+    render() {},
+    selectedPage: () => state.pages[0] ?? null,
+    selectedIndex: () => 0,
+    selectPage() {},
+    projectBusy: () => busy,
+    commitLiveForm() {},
+    readTranslationSettings: () => ({
+      provider: "gemini",
+      model: "gemini-2.5-flash",
+      source: "Japanese",
+      target: "Vietnamese",
+      direction: "ltr",
+      notes: "",
+      glossary: "",
+    }),
+    onSkillChange() {},
+    registerFontName() {},
+    renderFontOptions() {},
+    notify(notification) { notifications.push(notification) },
+    undoAction: () => true,
+    replay: {
+      save(record, replayProjectId) { replaySaves.push({ record, projectId: replayProjectId }); return true },
+      refresh() {},
+    },
+  })
+
+  return {
+    byId,
+    chat,
+    chips,
+    fetchCalls,
+    notifications,
+    panel,
+    replaySaves,
+    state,
+    runIdentities: capturedRuns,
+    setBusy(value) { busy = value },
+    setFetch(handler) { fetchHandler = handler },
+    submit(text) {
+      const input = byId("chat-input")
+      if (text !== undefined) input.value = text
+      byId("chat-form").onsubmit({ preventDefault() {} })
+    },
+    status: () => byId("chat-status").textContent,
+    messages: () => byId("chat-messages").children,
+    panelText: () => textOf(byId("chat-messages")),
+  }
+}
+
+const aSeedHistory = [
+  { role: "user", text: "Câu cũ của dự án A" },
+  { role: "assistant", text: "Trả lời cũ của A" },
+]
+const bSeedHistory = [
+  { role: "user", text: "Câu cũ của dự án B" },
+  { role: "assistant", text: "Trả lời cũ của B" },
+]
+
+test("A→B switch mid-stream keeps deltas and transcript in origin A and flushes the deferred switch to B at turn end", async () => {
+  const harness = await createHarness({
+    prepareStorage: () => {
+      saveProjectChatSession("project-1", { history: aSeedHistory, todos: [] })
+      saveProjectChatSession("project-2", { history: bSeedHistory, todos: [] })
+    },
+  })
+  assert.match(harness.panelText(), /Câu cũ của dự án A/)
+  assert.equal(harness.status(), restoredStatusText(2))
+
+  const stream = streamingResponse()
+  harness.setFetch(() => stream.response())
+  harness.submit("Đọc trang 1")
+  await drain()
+  stream.send("Phần đầu.")
+  await drain()
+  const streamingBubble = byClass(harness.byId("chat-messages"), "chat-msg assistant streaming")[0]
+  assert.equal(streamingBubble.textContent, "Phần đầu.")
+
+  harness.state.projectId = "project-2"
+  harness.chat.syncProjectSession()
+
+  // Mid-turn switch is deferred: B's history is NOT loaded yet, A's turn DOM stays mounted, and a
+  // system notice explains why the panel still shows A's rows.
+  assert.equal(byClass(harness.byId("chat-messages"), "chat-turn").length, 1)
+  assert.match(harness.panelText(), /Câu cũ của dự án A/)
+  const notices = byClass(harness.byId("chat-messages"), "chat-msg system")
+  assert.equal(notices.length, 1)
+  assert.equal(textOf(notices[0]), switchPendingText())
+  assert.equal(harness.byId("chat-input").disabled, true)
+  assert.equal(harness.byId("chat-stop").hidden, false)
+  assert.equal(harness.status(), translate("vi", "agent.status.step", { step: 1, max: 10 }), "syncProjectSession leaves the running turn's step status alone")
+
+  // Deltas arriving after the switch still render into A's live streaming bubble, and B's stored
+  // session is untouched.
+  stream.send(" Phần hai.")
+  await drain()
+  assert.equal(streamingBubble.textContent, "Phần đầu. Phần hai.")
+  assert.deepEqual(loadProjectChatSession("project-2").history, bSeedHistory)
+
+  stream.close()
+  await drain()
+
+  assert.equal(harness.fetchCalls.length, 1, "switching never restarts or aborts the provider call")
+  assert.equal(harness.runIdentities.length, 1)
+  assert.equal(harness.runIdentities[0].runIdentity.projectId, "project-1")
+  assert.equal(harness.runIdentities[0].runIdentity.conversationId, "conv_project-1")
+
+  const savedA = loadProjectChatSession("project-1").history
+  assert.equal(savedA.length, 4)
+  assert.equal(savedA.at(-2).role, "user")
+  assert.equal(savedA.at(-2).text, "Đọc trang 1")
+  assert.deepEqual(savedA.at(-1), { role: "assistant", text: "Phần đầu. Phần hai." })
+  assert.deepEqual(loadProjectChatSession("project-2").history, bSeedHistory, "no A delta or transcript lands in B's saved session")
+
+  assert.equal(harness.replaySaves.length, 1)
+  assert.equal(harness.replaySaves[0].projectId, "project-1")
+  assert.equal(harness.replaySaves[0].record.status, "completed")
+
+  // finally block flushes the deferred sync because sessionSyncPending was set: panel now shows B.
+  assert.doesNotMatch(harness.panelText(), /Câu cũ của dự án A|Đọc trang 1|Phần đầu/)
+  assert.match(harness.panelText(), /Câu cũ của dự án B/)
+  assert.match(harness.panelText(), /Trả lời cũ của B/)
+  assert.equal(byClass(harness.byId("chat-messages"), "chat-turn").length, 0)
+  assert.equal(byClass(harness.byId("chat-messages"), "chat-msg system").length, 0)
+  assert.equal(harness.status(), restoredStatusText(2))
+  assert.equal(harness.byId("chat-input").disabled, false)
+})
+
+test("A→B→A switch mid-stream never aborts the turn and replaces the live turn DOM with A's persisted bubbles on completion", async () => {
+  const harness = await createHarness({
+    prepareStorage: () => {
+      saveProjectChatSession("project-1", { history: aSeedHistory, todos: [] })
+      saveProjectChatSession("project-2", { history: bSeedHistory, todos: [] })
+    },
+  })
+  const stream = streamingResponse()
+  harness.setFetch(() => stream.response())
+  harness.submit("Câu hỏi của A")
+  await drain()
+  stream.send("Đang trả lời")
+  await drain()
+
+  harness.state.projectId = "project-2"
+  harness.chat.syncProjectSession()
+  harness.state.projectId = "project-1"
+  harness.chat.syncProjectSession()
+
+  // Even back on A, syncProjectSession defers while activeController is set: it appends a second
+  // switchPending notice instead of reloading A from storage or touching the live turn.
+  assert.equal(harness.state.projectId, "project-1")
+  assert.equal(byClass(harness.byId("chat-messages"), "chat-turn").length, 1)
+  const pendingNotices = byClass(harness.byId("chat-messages"), "chat-msg system")
+  assert.equal(pendingNotices.length, 2)
+  assert.ok(pendingNotices.every((node) => textOf(node) === switchPendingText()))
+  assert.equal(harness.byId("chat-input").disabled, true)
+  assert.equal(harness.status(), translate("vi", "agent.status.step", { step: 1, max: 10 }))
+
+  stream.send(" tiếp")
+  await drain()
+  assert.equal(byClass(harness.byId("chat-messages"), "chat-msg assistant streaming")[0].textContent, "Đang trả lời tiếp")
+  stream.close()
+  await drain()
+
+  assert.equal(harness.fetchCalls.length, 1, "the original run is neither aborted nor restarted")
+  assert.equal(byClass(harness.byId("chat-messages"), "chat-msg error").length, 0, "no error/stopped row is rendered")
+  assert.equal(harness.replaySaves.length, 1)
+  assert.equal(harness.replaySaves[0].projectId, "project-1")
+  assert.equal(harness.replaySaves[0].record.status, "completed")
+
+  const savedA = loadProjectChatSession("project-1").history
+  assert.equal(savedA.length, 4)
+  assert.deepEqual(savedA.at(-1), { role: "assistant", text: "Đang trả lời tiếp" })
+  assert.deepEqual(loadProjectChatSession("project-2").history, bSeedHistory)
+
+  // sessionSyncPending stayed true across A→B→A, so finally calls syncProjectSession even though
+  // startedIn === state.projectId: renderPersistedSession wipes the chat-turn timeline and transient
+  // notices, re-renders plain bubbles from storage, and overwrites "Hoàn tất." with restored status.
+  assert.equal(byClass(harness.byId("chat-messages"), "chat-turn").length, 0)
+  assert.equal(byClass(harness.byId("chat-messages"), "chat-msg system").length, 0, "transient switch notices are wiped by renderPersistedSession")
+  assert.match(harness.panelText(), /Câu cũ của dự án A/)
+  assert.match(harness.panelText(), /Câu hỏi của A/)
+  assert.match(harness.panelText(), /Đang trả lời tiếp/)
+  assert.equal(byClass(harness.byId("chat-messages"), "chat-msg assistant").length, 2)
+  assert.equal(harness.status(), restoredStatusText(4))
+  assert.equal(harness.byId("chat-input").disabled, false)
+  assert.equal(harness.runIdentities[0].isStale, undefined, "controller passes no isStale guard to runAgentTurn")
+})
+
+test("two conversations in one project share conv_<projectId> and a single active session slot across new/save/reopen", async () => {
+  // DELIBERATE CHANGE (see docs/agent-contracts.md §2): current behavior derives
+  // conversationId = `conv_${turnProjectId || "default"}` (chat.js:2944) and stores ONE active session
+  // per projectId with no version or conversationId field, so conversation 1, conversation 2, and a
+  // reopened conversation 1 all share `conv_project-1`. Target: per-conversation discriminator +
+  // versioned storage records with backward migration for `conv_<projectId>`.
+  const harness = await createHarness()
+  harness.setFetch((index) => geminiText(index === 0 ? "Trả lời một" : index === 1 ? "Trả lời hai" : "Trả lời mở lại"))
+
+  harness.submit("Câu hỏi đầu tiên")
+  await drain()
+  assert.equal(harness.runIdentities[0].runIdentity.conversationId, "conv_project-1")
+  const sessionAfterFirst = loadProjectChatSession("project-1")
+  assert.deepEqual(Object.keys(sessionAfterFirst).sort(), ["history", "todos", "updatedAt"])
+  assert.equal(sessionAfterFirst.history.length, 2)
+
+  // "New conversation" archives #1 under an archive-local id `conv-<base36>-<index>` (a different id
+  // namespace from run conversationId) and DELETES the project's active session key.
+  harness.byId("chat-clear").onclick()
+  assert.equal(harness.messages().length, 0)
+  assert.equal(harness.byId("chat-empty").hidden, false)
+  const archivedAfterClear = listProjectConversations("project-1")
+  assert.equal(archivedAfterClear.length, 1)
+  assert.match(archivedAfterClear[0].id, /^conv-[0-9a-z]+-0$/)
+  assert.notEqual(archivedAfterClear[0].id, "conv_project-1")
+  assert.equal(archivedAfterClear[0].title, "Câu hỏi đầu tiên")
+  assert.deepEqual(loadProjectChatSession("project-1").history, [])
+
+  harness.submit("Câu hỏi hai")
+  await drain()
+  assert.equal(harness.runIdentities[1].runIdentity.conversationId, "conv_project-1")
+  assert.deepEqual(loadProjectChatSession("project-1").history.map((m) => m.text), ["Câu hỏi hai", "Trả lời hai"])
+  assert.equal(listProjectConversations("project-1").length, 1, "second conversation only lives in the active session slot")
+
+  // Reopen #1 from history: takeProjectConversation removes #1 from archive, #2 (currently open) is
+  // archived, and #1 overwrites the single active session slot of project-1.
+  harness.byId("chat-history").onclick()
+  const menu = harness.byId("chat-history-menu")
+  assert.equal(menu.hidden, false)
+  const items = menu.children.filter((node) => node.className === "agent-history-item")
+  assert.equal(items.length, 1)
+  items[0].onclick()
+
+  assert.equal(menu.hidden, true)
+  assert.equal(harness.status(), translate("vi", "agent.history.restored", { count: 2 }))
+  assert.deepEqual(loadProjectChatSession("project-1").history.map((m) => m.text), ["Câu hỏi đầu tiên", "Trả lời một"])
+  const archivedAfterReopen = listProjectConversations("project-1")
+  assert.equal(archivedAfterReopen.length, 1)
+  assert.equal(archivedAfterReopen[0].title, "Câu hỏi hai")
+
+  harness.submit("Tiếp tục hội thoại một")
+  await drain()
+  assert.equal(harness.runIdentities[2].runIdentity.conversationId, "conv_project-1", "reopened #1 still gets the same conversationId as #2")
+  assert.equal(harness.runIdentities[0].runIdentity.projectId, "project-1")
+  assert.equal(harness.runIdentities[1].runIdentity.projectId, "project-1")
+  assert.equal(harness.runIdentities[2].runIdentity.projectId, "project-1")
+  assert.deepEqual(loadProjectChatSession("project-1").history.map((m) => m.text), [
+    "Câu hỏi đầu tiên",
+    "Trả lời một",
+    "Tiếp tục hội thoại một",
+    "Trả lời mở lại",
+  ])
+})
+
+test("unsaved projects with distinct runtime projectIds keep separate sessions, while unsaved conversationIds still derive only from projectId", async () => {
+  // project.js:83 and :640 assign crypto.randomUUID() even to projects never saved to disk, so two
+  // unsaved sessions normally carry distinct non-null projectIds and do not share chat storage.
+  const unsavedA = "11111111-1111-4111-8111-111111111111"
+  const unsavedB = "22222222-2222-4222-8222-222222222222"
+  const harness = await createHarness({ projectId: unsavedA })
+  harness.setFetch(() => geminiText("Trả lời unsaved A"))
+  harness.submit("Ghi chú unsaved A")
+  await drain()
+
+  assert.equal(harness.runIdentities[0].runIdentity.conversationId, `conv_${unsavedA}`)
+  harness.state.projectId = unsavedB
+  harness.chat.syncProjectSession()
+  // Idle switch loads an empty session and resets status to "" (not the restored template).
+  assert.equal(harness.status(), "")
+  assert.equal(harness.byId("chat-empty").hidden, false)
+  assert.equal(harness.messages().length, 0)
+
+  harness.setFetch(() => geminiText("Trả lời unsaved B"))
+  harness.submit("Ghi chú unsaved B")
+  await drain()
+
+  assert.equal(harness.runIdentities[1].runIdentity.conversationId, `conv_${unsavedB}`)
+  assert.deepEqual(loadProjectChatSession(unsavedA).history.map((m) => m.text), ["Ghi chú unsaved A", "Trả lời unsaved A"])
+  assert.deepEqual(loadProjectChatSession(unsavedB).history.map((m) => m.text), ["Ghi chú unsaved B", "Trả lời unsaved B"])
+})
+
+test("falsy unsaved projectId (null or '') collapses conversationId to conv_default and skips session and archive persistence", async () => {
+  // DELIBERATE CHANGE (see docs/agent-contracts.md §2): current behavior maps a falsy turnProjectId
+  // to `conv_default` (chat.js:2944) and refuses to persist or archive sessions without a truthy
+  // projectId (chat-storage.js:50,59,165; saveTurnSession chat.js:1490). Target: two unsaved projects
+  // must never share history, so falsy projectIds sharing `conv_default` cannot serve as identity.
+  for (const emptyProjectId of [null, ""]) {
+    const harness = await createHarness({ projectId: emptyProjectId })
+    harness.setFetch(() => geminiText("Trả lời không projectId"))
+    harness.submit("Câu hỏi unsaved")
+    await drain()
+
+    assert.equal(harness.runIdentities[0].runIdentity.projectId, emptyProjectId)
+    assert.equal(harness.runIdentities[0].runIdentity.conversationId, "conv_default")
+    assert.match(harness.panelText(), /Câu hỏi unsaved/)
+    assert.match(harness.panelText(), /Trả lời không projectId/)
+    assert.equal(harness.status(), "Hoàn tất.")
+    assert.equal(globalThis.localStorage.getItem("khung-thoai-chat-sessions"), null, "nothing is persisted under a falsy projectId")
+    assert.deepEqual(loadProjectChatSession(emptyProjectId).history, [])
+
+    harness.byId("chat-clear").onclick()
+    assert.deepEqual(listProjectConversations(emptyProjectId), [], "clearSession does not archive without a truthy projectId")
+    assert.equal(globalThis.localStorage.getItem("khung-thoai-chat-archive"), null)
+  }
+})
+
+test("switching away from a null-projectId turn mid-stream writes its exchange into the destination project via turnProject() fallback", async () => {
+  // DELIBERATE CHANGE / data-corruption characterisation (see docs/agent-contracts.md §2):
+  // turnProject() is `turnProjectId ?? state.projectId` (chat.js:1487). When turnProjectId is null,
+  // `??` falls through to the CURRENT state.projectId at save time — which is now "project-dest".
+  // Both saveTurnSession (chat.js:2996) and replay.save (chat.js:2853) land in "project-dest", and
+  // the deferred sync in finally then renders that contaminated destination session into the panel.
+  const harness = await createHarness({ projectId: null })
+  const stream = streamingResponse()
+  harness.setFetch(() => stream.response())
+  harness.submit("Ghi chú chỉ trong bộ nhớ")
+  await drain()
+
+  harness.state.projectId = "project-dest"
+  harness.chat.syncProjectSession()
+  stream.send("Kết quả chỉ trong DOM")
+  stream.close()
+  await drain()
+
+  assert.equal(harness.runIdentities[0].runIdentity.conversationId, "conv_default")
+  assert.equal(harness.replaySaves.length, 1)
+  assert.equal(harness.replaySaves[0].projectId, "project-dest", "turnProject() falls back to state.projectId when turnProjectId is null")
+  assert.equal(harness.replaySaves[0].record.status, "completed")
+  const destHistory = loadProjectChatSession("project-dest").history
+  assert.equal(destHistory.length, 2)
+  assert.equal(destHistory[0].role, "user")
+  assert.equal(destHistory[0].text, "Ghi chú chỉ trong bộ nhớ")
+  assert.deepEqual(destHistory[1], { role: "assistant", text: "Kết quả chỉ trong DOM" })
+  assert.deepEqual(loadProjectChatSession(null).history, [])
+  assert.equal(byClass(harness.byId("chat-messages"), "chat-turn").length, 0)
+  assert.match(harness.panelText(), /Ghi chú chỉ trong bộ nhớ/)
+  assert.match(harness.panelText(), /Kết quả chỉ trong DOM/)
+  assert.equal(harness.status(), restoredStatusText(2))
+})
