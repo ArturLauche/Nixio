@@ -84,6 +84,42 @@ Integration branch: `feat/agent-workspace-refactor` (== main @ f5ddae8 at run st
   agent.cap.tools, agent.cap.think) to orchestrator for separate locale commit. Orchestrator
   verified all 6 findings against source at ed8d3e7 before dispatch.
 
+- 2026-12-25T~16:05Z (Phase 3 technical verifier RESULT — fresh Mistral 5 Flash Max, read-only,
+  worktree-isolated, read diff+spec directly, reran all checks itself):
+  **0 MATERIAL, 3 MINOR, 3 PASS across 6 lenses. Gate numbers independently reproduced.**
+  * **Lens A (P1-2 unguarded acquire): PASS** — theoretical non-issue. acquire() returns null (does
+    not throw) on double-acquire (agent-turn.js:45-48); runTurn's call site guarded by isActive()
+    + synchronous guard→acquire path makes double-acquire unreachable (JS run-to-completion).
+    Hardening opportunity at most (null-check would make invariant explicit).
+  * **Lens B (P1-4 falsy frame-handle): PASS** — theoretical non-issue. W3C spec: rAF handle is
+    "integer greater than zero"; real browsers never return 0. Old code had identical sync-flush
+    else-branch. Spec-unreachable divergence.
+  * **Lens C (history-labels scan gap): ISSUE-FOUND, MINOR** — test/history-labels.test.js scans
+    only main.js+controllers/; moved apply-batch call at src/agent-review-ui.js:152 is compliant
+    (dynamic label + kind:"ai") but unscanned. Fix caution: bare checkpoint() in src/agent-*-tools.js
+    are injected turnCheckpoint (false-positive risk on naive scan extension).
+  * **Lens D (IME keyCode 229): ISSUE-FOUND, MINOR** — chat.js:1484 (ask-user custom answer) checks
+    only isComposing; 3 other sites (676, 1316, 2586) check isComposing || keyCode===229. Confirmed.
+    Real exposure: Safari/WebKit + CJK IME (compositionend fires before confirming keydown). Not
+    manifest in Chromium/Electron. Test gap: no IME test drives the ask-user input.
+  * **Lens E (P2-4a deviations): ISSUE-FOUND, MINOR (accepted)** — effort hidden (not relocated) at
+    300-379px; no JS popover-flip logic. Both honestly documented in CSS comments. Acceptable
+    degradations; not browser-measured (visual run held: Node 24 needed).
+  * **Lens F (finish-line scenario): PASS** — test/agent-acceptance-page12.test.js 5/5 pass, drives
+    REAL setupChat → harness → registry → review → apply path with simulated provider. All steps
+    verified: select 3 frames, Ctrl/Cmd+I, frames+model+scope visible, 3 proposals on correct
+    bubbles, keep 2/drop 1, apply exactly 2 + 1 checkpoint, one undo restores exactly 2, page
+    switch does not retarget, size/font/color/align unchanged, b4+p13 untouched. Gaps noted:
+    overflow asserted only as "Not checked" (no canvas 2d headless); layers-untouched not explicitly
+    asserted.
+  * **Independent gate reproduction at 13bc34a**: npm test 1945/1898/0/47 ✓, build 590ms ✓,
+    eval 35/35 ✓, coverage 83.86% total / chat.js 78.41% / all 6 extracted modules 100% lines ✓,
+    diff-check ✓. (Pre-npm-ci run showed 13 fail — environmental, jszip/ag-psd unresolvable; after
+    npm ci all green.)
+  * **Actionable for merge queue**: (D) add keyCode===229 to chat.js:1484 + IME test for ask-user
+    input; (C) extend history-labels scan to src/agent-review-ui.js carefully. (E) remains accepted
+    deviation. Batching C+D into one small fix slice P3-F2 after P3-F1 merges (chat.js sequential).
+
 ### Thread 3 takeover record (2026-12-25T13:39Z)
 
 - Thread 3 (this thread) took over from thread 2 (mcp:386f4351-fe22-4e88-8fdd-d0ee59d7e0f4) per the
