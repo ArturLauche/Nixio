@@ -1,6 +1,7 @@
 import {
   archiveProjectConversation,
   clearProjectChatSession,
+  createConversationId,
   listProjectConversations,
   loadProjectChatSession,
   loadProjectRejections,
@@ -38,6 +39,7 @@ export function createAgentSession({
   let turnProjectId = null
   // turnProjectId alone cannot tell an unsaved (falsy) turn origin apart from no active turn.
   let turnActive = false
+  let conversationId = createConversationId(getProjectId())
 
   // While a turn is active its origin is exact, including falsy projectIds: falling back to the
   // current project would persist an unsaved project's run into whichever project the user opened.
@@ -63,6 +65,10 @@ export function createAgentSession({
     return turnProjectId
   }
 
+  function getConversationId() {
+    return conversationId
+  }
+
   function beginTurn(projectId = getProjectId()) {
     turnProjectId = projectId
     turnActive = true
@@ -86,8 +92,8 @@ export function createAgentSession({
     return pending
   }
 
-  function saveSession(projectId, fields) {
-    if (projectId) return store.saveProjectChatSession(projectId, fields)
+  function saveSession(projectId, fields = {}) {
+    if (projectId) return store.saveProjectChatSession(projectId, { ...fields, conversationId: fields.conversationId ?? conversationId })
     return false
   }
 
@@ -106,11 +112,14 @@ export function createAgentSession({
     const saved = store.loadProjectChatSession(projectId)
     history = saved.history
     rejectionLog = store.loadProjectRejections(projectId)
+    conversationId = saved.conversationId || createConversationId(projectId)
     return saved
   }
 
   function archiveCurrent(projectId = getProjectId()) {
-    if (projectId && history.length) return store.archiveProjectConversation(projectId, history)
+    if (projectId && history.length) {
+      return store.archiveProjectConversation(projectId, history, undefined, { conversationId })
+    }
     return null
   }
 
@@ -121,17 +130,24 @@ export function createAgentSession({
   // Take before archiving: removing the target from the archive first keeps its entry id and slot
   // stable when the current transcript is appended to the archive afterwards.
   function restoreConversation(id, projectId = getProjectId()) {
-    const restored = store.takeProjectConversation(projectId, id)
+    const taken = store.takeProjectConversation(projectId, id, undefined, { withMeta: true })
+    // Storage fakes from older callers return a bare history array; normalize both shapes.
+    const restored = Array.isArray(taken) ? taken : taken?.history
     if (!restored) return null
-    if (history.length) store.archiveProjectConversation(projectId, history)
+    const restoredConversationId = (Array.isArray(taken) ? null : taken.conversationId) || createConversationId(projectId)
+    if (history.length) store.archiveProjectConversation(projectId, history, undefined, { conversationId })
     history = restored
-    store.saveProjectChatSession(projectId, { history, todos: [] })
+    conversationId = restoredConversationId
+    store.saveProjectChatSession(projectId, { history, todos: [], conversationId })
     return restored
   }
 
   function clearSession(projectId = getProjectId()) {
-    if (projectId && history.length) store.archiveProjectConversation(projectId, history)
+    if (projectId && history.length) {
+      store.archiveProjectConversation(projectId, history, undefined, { conversationId })
+    }
     history = []
+    conversationId = createConversationId(projectId)
     if (projectId) store.clearProjectChatSession(projectId)
   }
 
@@ -148,6 +164,7 @@ export function createAgentSession({
     getRejectionLog,
     setRejectionLog,
     getTurnProjectId,
+    getConversationId,
     beginTurn,
     endTurn,
     resolveTurnProject,

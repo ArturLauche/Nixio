@@ -22,13 +22,37 @@ Fields a run MUST pin at send time (brief 03.B): `projectId`, `conversationId`, 
 `reviewSessionId`, target data version (project revision via `getProjectRevision`),
 page/frame/layer IDs, `mode`, `scope`, provider/model, effort, permissions, effective budget.
 
-- CURRENT derivation: `conversationId = conv_${turnProjectId || "default"}` (chat.js:2944,
-  inside `runIdentity`). KNOWN GAP: two conversations in one project are indistinguishable.
-- FROZEN TARGET (mandated by brief 03.B, planned Phase 1/2): conversationId gains a
-  per-conversation discriminator so two conversations in one project stay distinct after
-  save/reopen/continue. Storage records gain a version; old `conv_<projectId>` records must
-  still read (migration + rollback path with no data loss); two unsaved projects must never
-  share history. This change lands WITH its characterisation tests, not alone.
+- Derivation (P1-7 F-2): every new conversation mints `createConversationId(projectId)` =
+  `conv_${projectId || "unsaved"}_${uuid}` (`crypto.randomUUID()`, base36/time fallback), stored
+  on `agent-session` and exposed via `session.getConversationId()`. `runIdentity.conversationId`
+  (chat.js `runIdentity` block) reads `session.getConversationId()`, so follow-up prompts and
+  capped-turn continuations of the same conversation keep one id while two conversations in the
+  same project never share one. `projectId` itself is still pinned separately per run.
+- Storage versioning (`CHAT_SESSION_VERSION = 1` in `src/chat-storage.js`): active session entries
+  in `khung-thoai-chat-sessions` keep the per-projectId slot and gain additive `version` and
+  `conversationId` alongside `{ history, todos, updatedAt }`. Archive entries in
+  `khung-thoai-chat-archive` keep their archive-local `id` (`conv-<base36>-<index>`), `{ title,
+  history, updatedAt }` and gain additive `version` and `conversationId`. `agent-session` passes
+  its current `conversationId` on every session save (`saveSession`/`saveTurnSession`) and archive.
+- Lifecycle: `clearSession` ("New conversation") archives the open transcript under its current
+  `conversationId` and mints a fresh one. `restoreConversation` (archive reopen) takes
+  `{ history, conversationId }` via `takeProjectConversation(..., { withMeta: true })`, archives the
+  outgoing conversation with its own `conversationId`, restores the target's `conversationId`,
+  writes it to the active session slot, and subsequent turns continue under it. `loadSession`
+  (project switch reopen) restores the active slot's stored `conversationId` (or mints a fresh one
+  when the slot is empty).
+- Migration and rollback: records with no `version`/`conversationId` read cleanly. A legacy active
+  record without `conversationId` migrates on read to deterministic `conv_<projectId>`; a legacy
+  archive entry without `conversationId` migrates to `conv_${projectId}_${archiveEntryId}` (stable,
+  non-colliding). Legacy `takeProjectConversation(projectId, id, storage)` without options still
+  returns the plain `history` array (or `null`); `{ withMeta: true }` opts into the metadata object.
+  Rollback is lossless because storage keys and `{ history, todos, updatedAt }` layout are unchanged:
+  pre-P1-7 readers ignore `version`/`conversationId` on both active and archive entries.
+- Unsaved projects: falsy `projectId` (`null` or `""`) never writes session or archive records;
+  `loadSession` on switch replaces in-memory `history` and mints a fresh `conversationId`, so two
+  unsaved projects never share history or `conversationId`. Falsy origins scope to `conv_unsaved_`
+  plus their unique discriminator, never a shared `conv_default`. Legacy `conv_<projectId>` and
+  `conv_default` records remain readable by the storage APIs above.
 - A → B switching mid-run: the turn keeps writing to its origin `turnProjectId`
   (chat.js:2817); `syncProjectSession` defers while a turn is active and flushes in `finally`
   (chat.js:2406, :3124). Async callbacks must check run validity (`isStale` → STALE_RUN,

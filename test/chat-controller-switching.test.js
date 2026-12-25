@@ -297,7 +297,7 @@ test("A→B switch mid-stream keeps deltas and transcript in origin A and flushe
   assert.equal(harness.fetchCalls.length, 1, "switching never restarts or aborts the provider call")
   assert.equal(harness.runIdentities.length, 1)
   assert.equal(harness.runIdentities[0].runIdentity.projectId, "project-1")
-  assert.equal(harness.runIdentities[0].runIdentity.conversationId, "conv_project-1")
+  assert.match(harness.runIdentities[0].runIdentity.conversationId, /^conv_project-1/)
 
   const savedA = loadProjectChatSession("project-1").history
   assert.equal(savedA.length, 4)
@@ -380,37 +380,40 @@ test("A→B→A switch mid-stream never aborts the turn and replaces the live tu
   assert.equal(harness.runIdentities[0].isStale, undefined, "controller passes no isStale guard to runAgentTurn")
 })
 
-test("two conversations in one project share conv_<projectId> and a single active session slot across new/save/reopen", async () => {
-  // DELIBERATE CHANGE (see docs/agent-contracts.md §2): current behavior derives
-  // conversationId = `conv_${turnProjectId || "default"}` (chat.js:2944) and stores ONE active session
-  // per projectId with no version or conversationId field, so conversation 1, conversation 2, and a
-  // reopened conversation 1 all share `conv_project-1`. Target: per-conversation discriminator +
-  // versioned storage records with backward migration for `conv_<projectId>`.
+test("two conversations in one project keep distinct conversationIds across new, save, reopen and continue", async () => {
+  // F-2 invariant (docs/agent-contracts.md §2): conversationId carries a per-conversation
+  // discriminator stored additively in versioned active-session and archive records.
   const harness = await createHarness()
   harness.setFetch((index) => geminiText(index === 0 ? "Trả lời một" : index === 1 ? "Trả lời hai" : "Trả lời mở lại"))
 
   harness.submit("Câu hỏi đầu tiên")
   await drain()
-  assert.equal(harness.runIdentities[0].runIdentity.conversationId, "conv_project-1")
+  const firstConversationId = harness.runIdentities[0].runIdentity.conversationId
+  assert.match(firstConversationId, /^conv_project-1_/)
   const sessionAfterFirst = loadProjectChatSession("project-1")
-  assert.deepEqual(Object.keys(sessionAfterFirst).sort(), ["history", "todos", "updatedAt"])
+  assert.deepEqual(Object.keys(sessionAfterFirst).sort(), ["conversationId", "history", "todos", "version", "updatedAt"].sort())
+  assert.equal(sessionAfterFirst.version, 1)
+  assert.equal(sessionAfterFirst.conversationId, firstConversationId)
   assert.equal(sessionAfterFirst.history.length, 2)
 
-  // "New conversation" archives #1 under an archive-local id `conv-<base36>-<index>` (a different id
-  // namespace from run conversationId) and DELETES the project's active session key.
+  // "New conversation" archives #1 (keeping its conversationId) under an archive-local id
+  // `conv-<base36>-<index>` and DELETES the project's active session key.
   harness.byId("chat-clear").onclick()
   assert.equal(harness.messages().length, 0)
   assert.equal(harness.byId("chat-empty").hidden, false)
   const archivedAfterClear = listProjectConversations("project-1")
   assert.equal(archivedAfterClear.length, 1)
   assert.match(archivedAfterClear[0].id, /^conv-[0-9a-z]+-0$/)
-  assert.notEqual(archivedAfterClear[0].id, "conv_project-1")
+  assert.notEqual(archivedAfterClear[0].id, firstConversationId)
   assert.equal(archivedAfterClear[0].title, "Câu hỏi đầu tiên")
   assert.deepEqual(loadProjectChatSession("project-1").history, [])
 
   harness.submit("Câu hỏi hai")
   await drain()
-  assert.equal(harness.runIdentities[1].runIdentity.conversationId, "conv_project-1")
+  const secondConversationId = harness.runIdentities[1].runIdentity.conversationId
+  assert.match(secondConversationId, /^conv_project-1_/)
+  assert.notEqual(secondConversationId, firstConversationId, "second conversation gets its own discriminator")
+  assert.equal(loadProjectChatSession("project-1").conversationId, secondConversationId)
   assert.deepEqual(loadProjectChatSession("project-1").history.map((m) => m.text), ["Câu hỏi hai", "Trả lời hai"])
   assert.equal(listProjectConversations("project-1").length, 1, "second conversation only lives in the active session slot")
 
@@ -432,7 +435,9 @@ test("two conversations in one project share conv_<projectId> and a single activ
 
   harness.submit("Tiếp tục hội thoại một")
   await drain()
-  assert.equal(harness.runIdentities[2].runIdentity.conversationId, "conv_project-1", "reopened #1 still gets the same conversationId as #2")
+  assert.equal(harness.runIdentities[2].runIdentity.conversationId, firstConversationId, "reopened #1 continues with #1's conversationId, not #2's")
+  assert.notEqual(harness.runIdentities[2].runIdentity.conversationId, secondConversationId)
+  assert.equal(loadProjectChatSession("project-1").conversationId, firstConversationId)
   assert.equal(harness.runIdentities[0].runIdentity.projectId, "project-1")
   assert.equal(harness.runIdentities[1].runIdentity.projectId, "project-1")
   assert.equal(harness.runIdentities[2].runIdentity.projectId, "project-1")
@@ -442,9 +447,23 @@ test("two conversations in one project share conv_<projectId> and a single activ
     "Tiếp tục hội thoại một",
     "Trả lời mở lại",
   ])
+
+  // Reopening #2 from the archive likewise brings back #2's own identity and transcript.
+  harness.byId("chat-history").onclick()
+  const itemsAfterContinue = menu.children.filter((node) => node.className === "agent-history-item")
+  assert.equal(itemsAfterContinue.length, 1)
+  itemsAfterContinue[0].onclick()
+  assert.equal(harness.runIdentities.length, 3, "reopen itself does not run a turn")
+  assert.equal(loadProjectChatSession("project-1").conversationId, secondConversationId, "reopened #2 restores #2's conversationId")
+  assert.equal(loadProjectChatSession("project-1").history.length, 2)
+  harness.setFetch(() => geminiText("Tiep tuc hai"))
+  harness.submit("Tiep tuc hoi thoai hai")
+  await drain()
+  assert.equal(harness.runIdentities[3].runIdentity.conversationId, secondConversationId, "reopened #2 continues with #2's conversationId")
+  assert.notEqual(harness.runIdentities[3].runIdentity.conversationId, firstConversationId)
 })
 
-test("unsaved projects with distinct runtime projectIds keep separate sessions, while unsaved conversationIds still derive only from projectId", async () => {
+test("unsaved projects with distinct runtime projectIds keep separate sessions and distinct conversationIds", async () => {
   // project.js:83 and :640 assign crypto.randomUUID() even to projects never saved to disk, so two
   // unsaved sessions normally carry distinct non-null projectIds and do not share chat storage.
   const unsavedA = "11111111-1111-4111-8111-111111111111"
@@ -454,7 +473,7 @@ test("unsaved projects with distinct runtime projectIds keep separate sessions, 
   harness.submit("Ghi chú unsaved A")
   await drain()
 
-  assert.equal(harness.runIdentities[0].runIdentity.conversationId, `conv_${unsavedA}`)
+  assert.match(harness.runIdentities[0].runIdentity.conversationId, new RegExp(`^conv_${unsavedA}_`))
   harness.state.projectId = unsavedB
   harness.chat.syncProjectSession()
   // Idle switch loads an empty session and resets status to "" (not the restored template).
@@ -466,16 +485,16 @@ test("unsaved projects with distinct runtime projectIds keep separate sessions, 
   harness.submit("Ghi chú unsaved B")
   await drain()
 
-  assert.equal(harness.runIdentities[1].runIdentity.conversationId, `conv_${unsavedB}`)
+  assert.match(harness.runIdentities[1].runIdentity.conversationId, new RegExp(`^conv_${unsavedB}_`))
+  assert.notEqual(harness.runIdentities[0].runIdentity.conversationId, harness.runIdentities[1].runIdentity.conversationId)
   assert.deepEqual(loadProjectChatSession(unsavedA).history.map((m) => m.text), ["Ghi chú unsaved A", "Trả lời unsaved A"])
   assert.deepEqual(loadProjectChatSession(unsavedB).history.map((m) => m.text), ["Ghi chú unsaved B", "Trả lời unsaved B"])
 })
 
-test("falsy unsaved projectId (null or '') collapses conversationId to conv_default and skips session and archive persistence", async () => {
-  // DELIBERATE CHANGE (see docs/agent-contracts.md §2): current behavior maps a falsy turnProjectId
-  // to `conv_default` (chat.js:2944) and refuses to persist or archive sessions without a truthy
-  // projectId (chat-storage.js:50,59,165; saveTurnSession chat.js:1490). Target: two unsaved projects
-  // must never share history, so falsy projectIds sharing `conv_default` cannot serve as identity.
+test("falsy unsaved projectId (null or '') gets a non-collapsing unsaved conversationId and skips session and archive persistence", async () => {
+  // F-2 invariant (docs/agent-contracts.md §2): falsy projectIds stay memory-only for storage, and
+  // their conversationIds carry a per-conversation unsaved discriminator instead of conv_default.
+  const seenConversationIds = []
   for (const emptyProjectId of [null, ""]) {
     const harness = await createHarness({ projectId: emptyProjectId })
     harness.setFetch(() => geminiText("Trả lời không projectId"))
@@ -483,7 +502,11 @@ test("falsy unsaved projectId (null or '') collapses conversationId to conv_defa
     await drain()
 
     assert.equal(harness.runIdentities[0].runIdentity.projectId, emptyProjectId)
-    assert.equal(harness.runIdentities[0].runIdentity.conversationId, "conv_default")
+    const conversationId = harness.runIdentities[0].runIdentity.conversationId
+    assert.match(conversationId, /^conv_unsaved_/)
+    assert.notEqual(conversationId, "conv_default")
+    for (const prior of seenConversationIds) assert.notEqual(conversationId, prior, "two falsy unsaved sessions never share conversationId")
+    seenConversationIds.push(conversationId)
     assert.match(harness.panelText(), /Câu hỏi unsaved/)
     assert.match(harness.panelText(), /Trả lời không projectId/)
     assert.equal(harness.status(), "Hoàn tất.")
@@ -494,6 +517,28 @@ test("falsy unsaved projectId (null or '') collapses conversationId to conv_defa
     assert.deepEqual(listProjectConversations(emptyProjectId), [], "clearSession does not archive without a truthy projectId")
     assert.equal(globalThis.localStorage.getItem("khung-thoai-chat-archive"), null)
   }
+})
+
+test("two unsaved projects with falsy projectIds never share in-memory history or conversationId on switch", async () => {
+  const harness = await createHarness({ projectId: null })
+  harness.setFetch(() => geminiText("Tra loi unsaved mot"))
+  harness.submit("Lich su unsaved mot")
+  await drain()
+  assert.match(harness.panelText(), /Lich su unsaved mot/)
+  const firstId = harness.runIdentities[0].runIdentity.conversationId
+
+  harness.state.projectId = ""
+  harness.chat.syncProjectSession()
+  assert.equal(harness.messages().length, 0, "switching unsaved sessions clears the first transcript from the panel")
+  assert.doesNotMatch(harness.panelText(), /Lich su unsaved mot/)
+
+  harness.setFetch(() => geminiText("Tra loi unsaved hai"))
+  harness.submit("Lich su unsaved hai")
+  await drain()
+  const secondId = harness.runIdentities[1].runIdentity.conversationId
+  assert.match(secondId, /^conv_unsaved_/)
+  assert.notEqual(secondId, firstId)
+  assert.doesNotMatch(String(harness.fetchCalls[1].init.body), /Lich su unsaved mot/, "provider request of second unsaved project does not carry first project's history")
 })
 
 test("switching away from a null-projectId turn mid-stream keeps history and replay memory-only and flushes destination cleanly", async () => {
@@ -512,7 +557,7 @@ test("switching away from a null-projectId turn mid-stream keeps history and rep
   await drain()
 
   assert.equal(harness.runIdentities[0].runIdentity.projectId, null)
-  assert.equal(harness.runIdentities[0].runIdentity.conversationId, "conv_default")
+  assert.match(harness.runIdentities[0].runIdentity.conversationId, /^conv_unsaved_/)
   assert.deepEqual(harness.replaySaves, [], "no replay record is written for a falsy-origin run")
   assert.deepEqual(loadProjectChatSession("project-dest").history, [], "destination history stays empty")
   assert.deepEqual(loadProjectChatSession(null).history, [])
@@ -549,4 +594,30 @@ test("falsy ''-origin turn switched mid-stream into a seeded destination leaves 
   assert.doesNotMatch(harness.panelText(), /Không lưu xuống đích|Phần trả lởi tạm/)
   assert.match(harness.panelText(), /Câu cũ của dự án B/)
   assert.equal(harness.status(), restoredStatusText(2))
+})
+
+test("active session keeps one conversationId across save, project switch reopen and continue", async () => {
+  const harness = await createHarness()
+  harness.setFetch(() => geminiText("Tra loi phien A"))
+  harness.submit("Cau hoi phien A")
+  await drain()
+  const idA = harness.runIdentities[0].runIdentity.conversationId
+  assert.equal(loadProjectChatSession("project-1").conversationId, idA)
+
+  harness.state.projectId = "project-2"
+  harness.chat.syncProjectSession()
+  harness.setFetch(() => geminiText("Tra loi phien B"))
+  harness.submit("Cau hoi phien B")
+  await drain()
+  const idB = harness.runIdentities[1].runIdentity.conversationId
+  assert.notEqual(idB, idA, "another project's conversation has a different conversationId")
+
+  harness.state.projectId = "project-1"
+  harness.chat.syncProjectSession()
+  harness.setFetch(() => geminiText("Tra loi tiep phien A"))
+  harness.submit("Tiep tuc phien A")
+  await drain()
+  assert.equal(harness.runIdentities[2].runIdentity.conversationId, idA, "reopened project session continues under its persisted conversationId")
+  assert.equal(loadProjectChatSession("project-1").conversationId, idA)
+  assert.equal(loadProjectChatSession("project-1").version, 1)
 })

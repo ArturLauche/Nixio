@@ -165,7 +165,7 @@ test("restoreConversation takes target before archiving current, then overwrites
   assert.deepEqual(calls.map((c) => c[0]), ["take", "archive", "saveSession"])
   assert.deepEqual(calls[0], ["take", "project-a", "conv-target"])
   assert.equal(calls[1][2], current, "archives the previous in-memory transcript")
-  assert.deepEqual(calls[2], ["saveSession", "project-a", { history: restored, todos: [] }])
+  assert.deepEqual(calls[2], ["saveSession", "project-a", { history: restored, todos: [], conversationId: session.getConversationId() }])
 })
 
 test("restoreConversation leaves history and storage untouched beyond take when target is missing, and skips archiving empty history", () => {
@@ -248,6 +248,40 @@ test("recordDecisions updates rejection memory and persists only for non-empty d
   unsaved.session.recordDecisions([], [change])
   assert.equal(unsaved.session.getRejectionLog().length, 1)
   assert.deepEqual(unsaved.calls, [], "rejections stay in memory only without a projectId")
+})
+
+test("conversationId persists across save/load, changes on clear, and is restored from archive metadata", (t) => {
+  const previousStorage = globalThis.localStorage
+  const data = new Map()
+  globalThis.localStorage = {
+    getItem: (key) => (data.has(key) ? data.get(key) : null),
+    setItem: (key, value) => data.set(key, String(value)),
+    removeItem: (key) => data.delete(key),
+  }
+  t.after(() => {
+    if (previousStorage === undefined) delete globalThis.localStorage
+    else globalThis.localStorage = previousStorage
+  })
+
+  const session = createAgentSession({ getProjectId: () => "conv-proj" })
+  session.loadSession()
+  const firstId = session.getConversationId()
+  assert.match(firstId, /^conv_conv-proj_/)
+
+  session.setHistory([{ role: "user", text: "một" }])
+  assert.equal(session.saveTurnSession({ history: session.getHistory(), todos: [] }), true)
+  session.loadSession()
+  assert.equal(session.getConversationId(), firstId, "reload of active session restores stored conversationId")
+
+  session.clearSession()
+  const secondId = session.getConversationId()
+  assert.notEqual(secondId, firstId, "new conversation gets a fresh discriminator")
+
+  session.setHistory([{ role: "user", text: "hai" }])
+  session.saveTurnSession({ history: session.getHistory(), todos: [] })
+  session.restoreConversation(session.listConversations()[0].id)
+  assert.equal(session.getConversationId(), firstId, "archive restore brings back original conversationId")
+  assert.deepEqual(session.getHistory().map((m) => m.text), ["một"])
 })
 
 test("store round-trips against real chat-storage persistence when no storage overrides are injected", (t) => {

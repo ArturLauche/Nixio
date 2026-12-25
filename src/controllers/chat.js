@@ -2906,7 +2906,7 @@ export function setupChat({
         runIdentity: {
           runId,
           projectId: turnProjectId,
-          conversationId: `conv_${turnProjectId || "default"}`,
+          conversationId: session.getConversationId(),
           reviewSessionId: review.turnId,
         },
         continuation,
