@@ -105,7 +105,7 @@ Finish line: page-12 three-frame scenario works end-to-end with simulated provid
 | P1-6 | Phase 1 parallel lane: agent-tools.js domain split with registry parity (facade signature unchanged; does not touch chat.js) | writer-2 | kimi-k3.2-flash/max | MERGED b32841f | swarm/p1-6-tools-split | GREEN |
 | P1-2..5 | turn coordination → composer/picker → transcript/streaming → review UI extractions (sequential, after P1-1) | queue | — | queued | — | — |
 | P1-7 | F-1+F-2 run-identity & unsaved-project safety fix (contract §2 update + pin-test updates in same slice; brief 03.B pre-authorizes; Artur approved 2026-12-25) | writer-p1-7 | kimi-k3.2-flash/max | MERGED ba97d17 (F-1 aa3e99b + F-2 ba97d17) | swarm/p1-7-identity | GREEN (orchestrator gate on merged result: 1826/1779/0/47, build 552ms, eval 35/35, coverage 83.33% total / chat.js 75.62% / agent-session.js 100% / chat-storage.js 96.70%, diff-check ✓) |
-| P1-7b | F-9 fix: post-turn review decisions must write rejections to the review session's pinned origin project, never the current project (implements frozen §2 invariant; found by P1-7 writer, reproduced) | writer-p1-7b | kimi-k3.2-flash/max | DISPATCHED 2026-12-25T~12:10Z, taskId `…delegate-task:p1-7b-review-origin-r1`, from head 81ab60c; delegate result verified provider/model/options, no pending approvals | swarm/p1-7b-review-origin (writer to create) | pending handoff |
+| P1-7b | F-9 fix: post-turn review decisions must write rejections to the review session's pinned origin project, never the current project (implements frozen §2 invariant; found by P1-7 writer, reproduced) | writer-p1-7b | kimi-k3.2-flash/max | MERGED 3e89177 | swarm/p1-7b-review-origin | GREEN (orchestrator gate on merged result: 1832/1785/0/47, build 677ms, eval 35/35, coverage 83.28% total / chat.js 75.39% / agent-session.js 100%, diff-check ✓) |
 
 ## 3. Merge queue history
 
@@ -118,6 +118,7 @@ Finish line: page-12 three-frame scenario works end-to-end with simulated provid
 | 5 | swarm/p1-1-session | 8f484ba | P1-1: session store extraction — src/agent-session.js (new, 161 ln, pure) + test/agent-session.test.js (new, 13 tests) + chat.js +38/-75; setupChat signature unchanged | npm test 1814/1767/0/47 ✓, 59/59 characterisation tests unmodified ✓, build ✓, eval ✓, coverage ✓ (chat.js 75.61%, agent-session.js 100%, total 83.33%), diff-check ✓ | ff to 8f484ba |
 | 6 | swarm/p1-6-tools-split | b32841f (rebased from 1859d6e) | P1-6: tool catalog domain split — agent-tools.js 2357→1026 ln + 4 new domain modules (web/editor/lettering/qa) + parity test (4 tests, goldens recorded by running pre-split code: 75 tools ordered triples + SHA-256 + metadata) | npm test 1818/1771/0/47 ✓ (combined with P1-1), build ✓ 525ms, eval 35/35 ✓, coverage ✓, diff-check ✓ | ff to b32841f |
 | 7 | swarm/p1-7-identity | ba97d17 (F-1 aa3e99b + F-2 ba97d17; rebased from 03df0fd/eb63310 onto d719cbb, conflict-free) | P1-7: F-1 origin-project invariant (explicit turn-active flag; falsy origin → memory-only, no fallthrough; replay.save guarded) + F-2 per-conversation conversationId (`conv_<scope>_<uuid>`) with additive versioned storage records, legacy migration on read, lossless rollback; contract §2 rewritten; 4 pin tests flipped to fixed-behavior assertions + new test/chat-storage-identity.test.js (141 ln). Source +98/−24 across agent-session.js, chat-storage.js, chat.js, contracts §2 — all within owned paths; no test.skip/only/todo; setupChat signature unchanged | Orchestrator gate on MERGED result: npm test 1826/1779/0/47 ✓ (+8 new), build ✓ 552ms, eval 35/35 ✓, coverage ✓ 83.33% total (chat.js 75.62% ≈ pre-slice 75.61%, agent-session.js 100%, chat-storage.js 96.70%; floor 25%), diff-check ✓. Diff review: pin flips keep equivalent-or-better coverage; F-3 pins untouched | ff to ba97d17 |
+| 8 | swarm/p1-7b-review-origin | 3e89177 (rebased from 082b8fc onto 7768bf4, conflict-free) | P1-7b: F-9 fix — recordDecisions gains explicit origin projectId (undefined → legacy resolveTurnProject fallback; falsy → memory-only); applyReviewChanges refuses cross-project applies pre-side-effect ({refused:true, reason:"PROJECT_MISMATCH"} + existing i18n status); origin passed by construction to applyAcceptedChanges; both rememberDecisions call sites (applyReviewChanges + rejectIds ~1833) thread review.projectId. Source +17/−9; contracts untouched (implements frozen §2 invariant); 6 new tests incl. pre-fix red proof | Orchestrator gate on MERGED result: npm test 1832/1785/0/47 ✓ (+6 new), build ✓ 677ms, eval 35/35 ✓, coverage ✓ 83.28% total (chat.js 75.39%, agent-session.js 100%; floor 25%), diff-check ✓. Diff review: minimal fail-closed guard, no skip/only/todo, all paths owned | ff to 3e89177 |
 
 ## 3d. PHASE 1 WAVE 1 — INTEGRATED (at b32841f)
 
@@ -200,6 +201,15 @@ deletions, no existing file touched, no test.skip/todo/only, no goldens weakened
   Smallest fix: thread the review session's pinned origin projectId into
   `rememberDecisions`/`applyReviewChanges` → `session.recordDecisions` (chat.js ~1457-1524
   + agent-session.js signature + regression test in chat-controller-switching.test.js).
+  → FIXED in P1-7b (3e89177): explicit origin param + PROJECT_MISMATCH refusal guard.
+- **F-10 (low, deferred — found by P1-7b writer)**: the in-memory `rejectionLog` is session-global
+  and reloaded per project on `loadSession`; a late post-switch decision for origin A merges into
+  the in-memory log (which may hold B's loaded rejections) and saves that whole log to A's slot.
+  B's storage never receives it (P1-7b fix holds); impact is nuisance-level cross-flagging of
+  proposals in A's review card, not user-data corruption. Deferred: home is the Phase 2
+  review-strip / refusal-memory work (brief §05 "examine rejectOthers and the refusal-memory path
+  carefully"), which re-examines this path with the review UI extraction (P1-5). Recorded, not a
+  new slice now.
 
 Smoke slice verdict: PIPELINE PROVEN. Brief format, worktree isolation, writer model
 (kimi-k3.2-flash, thought_level=max, mode=fullAccess — verified in delegate result), commit,
@@ -271,22 +281,32 @@ incidents; writer concurrency held at the machine cap of 2 throughout.)
   (post-turn rejection-write leak, reproduced) recorded in §3b; fix slice P1-7b queued next per
   §4 decision. No blockers, no quota events, no resource incidents; writer concurrency 1 of cap 2
   (dependency-aware queue: P1-7b and P1-2..P1-5 all touch chat.js → sequential).
+- 2026-12-25T~12:20Z (post-P1-7b status): **P1-7b MERGED at 3e89177, gate GREEN on the merged
+  result** (orchestrator-run: npm test 1832/1785/0/47, build 677ms, eval 35/35, coverage 83.28%
+  total / chat.js 75.39% / agent-session.js 100%, diff-check ✓). Integration head 3e89177 (+ state
+  commits). Merge queue empty. F-9 (post-turn rejection-write leak) fixed and pinned with pre-fix
+  red proof; F-10 (low, in-memory rejectionLog cross-project carry) recorded deferred to Phase 2
+  refusal-memory review. Thread-2 integrated so far: P1-7 + P1-7b, both gate-green. Next: P1-2
+  turn-coordination extraction (Artur decision #2). No blockers, no quota events, no resource
+  incidents; writer concurrency 1 of cap 2 (chat.js slices remain sequential).
 
-## 7. Hand-off seed for the next orchestrator thread (updated by thread 2 at P1-7 merge)
+## 7. Hand-off seed for the next orchestrator thread (updated by thread 2 at P1-7b merge)
 
-Current head: ba97d17 on feat/agent-workspace-refactor-2 (local only — nothing pushed, no PR
-opened, per hard rules). Thread 2 took over at 2026-12-25T11:45Z (see takeover record at top).
+Current head: 3e89177 + state commits on feat/agent-workspace-refactor-2 (local only — nothing
+pushed, no PR opened, per hard rules; feat/agent-workspace-refactor fast-forwarded in sync at each
+state commit). Thread 2 took over at 2026-12-25T11:45Z (see takeover record at top).
 Next actions in dependency order:
 1. ~~P1-7~~ DONE — MERGED ba97d17, gate GREEN (see §3 row 7, §6).
-2. P1-7b (next, queued): F-9 fix — thread the review session's pinned origin projectId into
-   rememberDecisions/applyReviewChanges → session.recordDecisions (chat.js ~1457-1524 +
-   agent-session.js) + regression test in test/chat-controller-switching.test.js (A→B switch after
-   turn end, late decision must not write B's rejection storage). Implements frozen §2 invariant;
-   no contract change. Brief ready in orchestrator scratchpad.
-3. P1-2..P1-5: sequential chat.js extractions (turn coordination → composer/picker →
-   transcript/streaming → change-review UI), one writer at a time on chat.js; briefs follow
-   the P1-1 template (see merge #5). P1-1's session store API + P1-7's conversationId/turn-active
-   semantics are the seams to build on.
+2. ~~P1-7b~~ DONE — MERGED 3e89177, gate GREEN (see §3 row 8, §6). F-9 fixed; F-10 deferred to
+   Phase 2 refusal-memory review (§3b).
+3. P1-2 (next, Artur decision #2): turn-coordination extraction from chat.js — send-time identity
+   pinning + turn lifecycle (start/stop/settle-exactly-once/abort bookkeeping) into a new pure
+   module (src/agent-turn.js proposed) with thin wiring left in chat.js; setupChat signature,
+   session-store API, runIdentity shape (P1-7), and event contract all UNCHANGED; all
+   characterisation/pin tests pass unmodified. Region: chat.js sendPrompt (~2667) → runTurn (~2775)
+   → turn finally (~3080) → stop/abort (~3146). Then P1-3 composer/picker, P1-4
+   transcript/streaming, P1-5 change-review UI — sequential, one writer at a time on chat.js,
+   briefs follow the P1-1 template (merge #5).
 2. P1-2..P1-5: sequential chat.js extractions (turn coordination → composer/picker →
    transcript/streaming → change-review UI), one writer at a time on chat.js; briefs follow
    the P1-1 template (see merge #5). P1-1's session store API is the seam to build on.
@@ -311,4 +331,5 @@ commit SWARM_STATE.md so writer worktrees (cut from parent head) see it.
 | Slice | Verified problem → change | Files | Evidence (orchestrator-run gate on merged result) | Status |
 |---|---|---|---|---|
 | P1-7 (ba97d17) | F-1: unsaved-origin turn's history + replay record leaked into destination project on mid-turn switch → explicit turn-active flag pins exact origin; falsy origin = memory-only, no fallthrough; replay.save guarded. F-2: conversationId derived only from projectId (two conversations indistinguishable, falsy ids collapse to conv_default) → per-conversation `conv_<scope>_<uuid>` id minted per conversation, persisted additively with versioned records, legacy records migrate on read, rollback lossless | src/agent-session.js, src/chat-storage.js, src/controllers/chat.js, docs/agent-contracts.md §2, test/agent-session.test.js, test/chat-controller-switching.test.js, test/chat-storage-identity.test.js (new) | npm test 1826/1779/0/47 ✓ · build ✓ 552ms · eval:agent 35/35 ✓ · coverage 83.33% total, chat.js 75.62%, agent-session.js 100%, chat-storage.js 96.70% (floor 25%) ✓ · git diff --check ✓ · diff review: 4 pin tests flipped to fixed-behavior assertions with equivalent-or-better coverage, no skip/only/todo, all paths owned | MERGED, gate GREEN |
+| P1-7b (3e89177) | F-9: post-turn review decisions wrote rejections into the current (destination) project after a switch; cross-project apply targeted current pages → explicit origin projectId threaded into recordDecisions (both call sites); applyReviewChanges refuses on project mismatch before any side effect ({refused:true, reason:"PROJECT_MISMATCH"}); origin passed by construction to applyAcceptedChanges | src/agent-session.js, src/controllers/chat.js (change-review region + rejectIds call site), test/agent-session.test.js, test/chat-controller-switching.test.js | npm test 1832/1785/0/47 ✓ (+6 new, pre-fix red proven) · build ✓ 677ms · eval:agent 35/35 ✓ · coverage 83.28% total, chat.js 75.39%, agent-session.js 100% ✓ · diff-check ✓ · diff review: minimal fail-closed guard, contracts untouched, no skip/only/todo | MERGED, gate GREEN |
 | (earlier slices SM-1..P1-6) | see §3 merge queue history rows 1-6 | — | gates recorded per row in §3 | MERGED |
