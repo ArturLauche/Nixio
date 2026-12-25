@@ -104,7 +104,7 @@ Finish line: page-12 three-frame scenario works end-to-end with simulated provid
 | P1-1 | Phase 1: session-store extraction from chat.js (pure src/agent-session.js + thin wiring; setupChat signature unchanged) | writer-1 | kimi-k3.2-flash/max | MERGED 8f484ba | swarm/p1-1-session | GREEN |
 | P1-6 | Phase 1 parallel lane: agent-tools.js domain split with registry parity (facade signature unchanged; does not touch chat.js) | writer-2 | kimi-k3.2-flash/max | MERGED b32841f | swarm/p1-6-tools-split | GREEN |
 | P1-2..5 | turn coordination → composer/picker → transcript/streaming → review UI extractions (sequential, after P1-1) | queue | — | queued | — | — |
-| P1-7 | F-1+F-2 run-identity & unsaved-project safety fix (contract §2 update + pin-test updates in same slice; brief 03.B pre-authorizes; Artur approved 2026-12-25) | writer-p1-7 | kimi-k3.2-flash/max | DISPATCHED (thread 2) | swarm/p1-7-identity (planned) | pending handoff |
+| P1-7 | F-1+F-2 run-identity & unsaved-project safety fix (contract §2 update + pin-test updates in same slice; brief 03.B pre-authorizes; Artur approved 2026-12-25) | writer-p1-7 | kimi-k3.2-flash/max | DISPATCHED (thread 2) 2026-12-25T11:47Z, taskId `…delegate-task:p1-7-identity-r1`, worktree t3-a524714e @ f89894b; delegate result verified provider/model/options match assignment, no pending approvals | swarm/p1-7-identity (writer to create) | pending handoff |
 
 ## 3. Merge queue history
 
