@@ -2814,7 +2814,8 @@ export function setupChat({
     const recorder = createTurnRecorder()
     const persistRecord = () => {
       const record = recorder.snapshot()
-      if (record) replay?.save(record, session.resolveTurnProject())
+      const originProjectId = session.resolveTurnProject()
+      if (record && originProjectId) replay?.save(record, originProjectId)
       return record
     }
 
@@ -3081,10 +3082,10 @@ export function setupChat({
       activeTurnEl = null
       activeTimeline = null
       syncBusyControls()
-      // The user may have opened another project mid-turn. This turn's transcript is already saved
-      // under the project it started in, so the panel can pick up the one they are looking at now
-      // instead of handing it the previous project's history on the next prompt.
-      if (session.consumeSyncPending() || (startedIn && startedIn !== state.projectId)) syncProjectSession()
+      // The user may have opened another project mid-turn (including from a falsy unsaved origin).
+      // The panel must adopt the open project's transcript so an unsaved turn's memory-only history
+      // is never carried into the next prompt under a different projectId.
+      if (session.consumeSyncPending() || startedIn !== state.projectId) syncProjectSession()
       followTail()
       if (!panel.hidden && panelHasFocus()) input.focus()
       onTurnEnd?.(settled)

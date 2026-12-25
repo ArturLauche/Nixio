@@ -33,6 +33,16 @@ page/frame/layer IDs, `mode`, `scope`, provider/model, effort, permissions, effe
   (chat.js:2817); `syncProjectSession` defers while a turn is active and flushes in `finally`
   (chat.js:2406, :3124). Async callbacks must check run validity (`isStale` → STALE_RUN,
   agent-harness.js:80-84) before touching UI or state.
+- F-1 origin-project invariant: `resolveTurnProject()` returns the exact pinned `turnProjectId`
+  for the whole active turn (tracked by an explicit turn-active flag, since `null`/`""` are valid
+  unsaved origins, not "no turn"); `turnProjectId ?? getProjectId()` fallthrough during a turn is
+  forbidden. When that origin `projectId` is falsy, persistence for the run is skipped and stays
+  memory-only: `saveTurnSession` returns `false` without calling storage (session history and
+  todos), `persistRecord` does not call `replay.save` (no replay turn record), and `recordDecisions`
+  during the turn updates only the in-memory rejection log. No session, replay, or rejection write
+  for a run may land in a project other than that run's origin `projectId`. At turn end the panel
+  still flushes deferred sync (or syncs when `startedIn !== state.projectId`) so the open
+  destination project's own transcript replaces the unsaved turn on screen.
 
 ## 3. Event contract (single flow: harness/pipeline → onEvent → reduceTimeline → DOM)
 

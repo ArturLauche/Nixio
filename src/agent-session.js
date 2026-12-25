@@ -36,10 +36,12 @@ export function createAgentSession({
   let rejectionLog = []
   let syncPending = false
   let turnProjectId = null
+  // turnProjectId alone cannot tell an unsaved (falsy) turn origin apart from no active turn.
+  let turnActive = false
 
-  // Nullish (not falsy) fallback: a null turnProjectId still falls through to the current project.
-  // That is pinned current behavior (F-1 in SWARM_STATE.md); changing it belongs to slice P1-7.
-  const resolveTurnProject = () => turnProjectId ?? getProjectId()
+  // While a turn is active its origin is exact, including falsy projectIds: falling back to the
+  // current project would persist an unsaved project's run into whichever project the user opened.
+  const resolveTurnProject = () => (turnActive ? turnProjectId : getProjectId())
 
   function getHistory() {
     return history
@@ -63,12 +65,14 @@ export function createAgentSession({
 
   function beginTurn(projectId = getProjectId()) {
     turnProjectId = projectId
+    turnActive = true
     return turnProjectId
   }
 
   function endTurn() {
     const startedIn = turnProjectId
     turnProjectId = null
+    turnActive = false
     return startedIn
   }
 

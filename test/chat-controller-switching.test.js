@@ -496,12 +496,9 @@ test("falsy unsaved projectId (null or '') collapses conversationId to conv_defa
   }
 })
 
-test("switching away from a null-projectId turn mid-stream writes its exchange into the destination project via turnProject() fallback", async () => {
-  // DELIBERATE CHANGE / data-corruption characterisation (see docs/agent-contracts.md §2):
-  // turnProject() is `turnProjectId ?? state.projectId` (chat.js:1487). When turnProjectId is null,
-  // `??` falls through to the CURRENT state.projectId at save time — which is now "project-dest".
-  // Both saveTurnSession (chat.js:2996) and replay.save (chat.js:2853) land in "project-dest", and
-  // the deferred sync in finally then renders that contaminated destination session into the panel.
+test("switching away from a null-projectId turn mid-stream keeps history and replay memory-only and flushes destination cleanly", async () => {
+  // F-1 invariant (docs/agent-contracts.md §2): an unsaved origin has no persistence slot, so neither
+  // saveTurnSession nor replay.save may fall through to the destination project at flush time.
   const harness = await createHarness({ projectId: null })
   const stream = streamingResponse()
   harness.setFetch(() => stream.response())
@@ -514,18 +511,42 @@ test("switching away from a null-projectId turn mid-stream writes its exchange i
   stream.close()
   await drain()
 
+  assert.equal(harness.runIdentities[0].runIdentity.projectId, null)
   assert.equal(harness.runIdentities[0].runIdentity.conversationId, "conv_default")
-  assert.equal(harness.replaySaves.length, 1)
-  assert.equal(harness.replaySaves[0].projectId, "project-dest", "turnProject() falls back to state.projectId when turnProjectId is null")
-  assert.equal(harness.replaySaves[0].record.status, "completed")
-  const destHistory = loadProjectChatSession("project-dest").history
-  assert.equal(destHistory.length, 2)
-  assert.equal(destHistory[0].role, "user")
-  assert.equal(destHistory[0].text, "Ghi chú chỉ trong bộ nhớ")
-  assert.deepEqual(destHistory[1], { role: "assistant", text: "Kết quả chỉ trong DOM" })
+  assert.deepEqual(harness.replaySaves, [], "no replay record is written for a falsy-origin run")
+  assert.deepEqual(loadProjectChatSession("project-dest").history, [], "destination history stays empty")
   assert.deepEqual(loadProjectChatSession(null).history, [])
+  assert.deepEqual(
+    Object.keys(JSON.parse(globalThis.localStorage.getItem("khung-thoai-chat-sessions") ?? "{}")),
+    [],
+    "no session record stored under any projectId",
+  )
+  assert.equal(globalThis.localStorage.getItem("khung-thoai-chat-turn-records"), null, "no replay record written anywhere")
   assert.equal(byClass(harness.byId("chat-messages"), "chat-turn").length, 0)
-  assert.match(harness.panelText(), /Ghi chú chỉ trong bộ nhớ/)
-  assert.match(harness.panelText(), /Kết quả chỉ trong DOM/)
+  assert.doesNotMatch(harness.panelText(), /Ghi chú chỉ trong bộ nhớ|Kết quả chỉ trong DOM/, "deferred sync replaces unsaved transcript with destination's")
+  assert.equal(harness.status(), "")
+})
+
+test("falsy ''-origin turn switched mid-stream into a seeded destination leaves destination history and archive untouched", async () => {
+  const harness = await createHarness({
+    projectId: "",
+    prepareStorage: () => saveProjectChatSession("project-dest", { history: bSeedHistory, todos: [] }),
+  })
+  const stream = streamingResponse()
+  harness.setFetch(() => stream.response())
+  harness.submit("Không lưu xuống đích")
+  await drain()
+
+  harness.state.projectId = "project-dest"
+  harness.chat.syncProjectSession()
+  stream.send("Phần trả lởi tạm")
+  stream.close()
+  await drain()
+
+  assert.deepEqual(loadProjectChatSession("project-dest").history, bSeedHistory)
+  assert.deepEqual(harness.replaySaves, [])
+  assert.equal(globalThis.localStorage.getItem("khung-thoai-chat-archive"), null)
+  assert.doesNotMatch(harness.panelText(), /Không lưu xuống đích|Phần trả lởi tạm/)
+  assert.match(harness.panelText(), /Câu cũ của dự án B/)
   assert.equal(harness.status(), restoredStatusText(2))
 })

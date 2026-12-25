@@ -125,14 +125,28 @@ test("saveTurnSession writes to explicit project via saveSession and to turn ori
   assert.deepEqual(saves.map((c) => c[1]), ["explicit", "origin"])
 })
 
-test("F-1 null turnProjectId fallthrough writes into a destination project after a mid-turn switch", () => {
+test("F-1 null turnProjectId stays pinned to its unsaved origin and skips persistence after a mid-turn switch", () => {
   const { session, state, calls } = makeHarness({ projectId: null })
   session.beginTurn() // turnProjectId becomes null (unsaved project)
   state.projectId = "project-dest"
-  session.saveTurnSession({ history: [{ role: "user", text: "from unsaved" }], todos: [] })
-  const saves = calls.filter((c) => c[0] === "saveSession")
-  assert.equal(saves.length, 1)
-  assert.equal(saves[0][1], "project-dest")
+  assert.equal(session.resolveTurnProject(), null, "active turn resolves its exact falsy origin, not current projectId")
+  assert.equal(session.getTurnProjectId(), null)
+  assert.equal(session.saveTurnSession({ history: [{ role: "user", text: "from unsaved" }], todos: [] }), false)
+  assert.deepEqual(calls, [], "no session-history write reaches the destination project")
+
+  const change = { kind: "text", pageId: "page-1", boxId: "box-1", field: "text", value: "v" }
+  session.recordDecisions([], [change])
+  assert.equal(session.getRejectionLog().length, 1, "decisions still update memory")
+  assert.deepEqual(calls, [], "unsaved-origin rejections are not persisted into destination")
+
+  assert.equal(session.endTurn(), null)
+  assert.equal(session.resolveTurnProject(), "project-dest", "after turn end resolution returns to current project")
+
+  const emptyOrigin = makeHarness({ projectId: "" })
+  emptyOrigin.session.beginTurn()
+  emptyOrigin.state.projectId = "project-dest"
+  assert.equal(emptyOrigin.session.saveTurnSession({ history: [{ role: "user", text: "empty id" }], todos: [] }), false)
+  assert.deepEqual(emptyOrigin.calls, [], '"" origin also stays memory-only')
 })
 
 test("restoreConversation takes target before archiving current, then overwrites active session with empty todos", () => {
