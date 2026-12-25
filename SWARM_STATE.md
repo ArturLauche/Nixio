@@ -498,68 +498,75 @@ incidents; writer concurrency held at the machine cap of 2 throughout.)
   Thread-2 integrated total: P1-7, P1-7b, P1-2, P1-3, P1-4, P1-5 — six slices, all gate-green.
   **Thread 2 hands off at context budget at this phase gate** — see §7 for the exact next step.
 
-## 7. Hand-off seed for the next orchestrator thread (THREAD 2 HANDS OFF HERE at the Phase 1 gate, 2026-12-25T13:20Z)
+## 7. Hand-off seed for the next orchestrator thread (THREAD 3 HANDS OFF HERE at 2026-12-25T14:45Z, after P2-3 merge)
 
-**Handoff note (per Muse's standing instruction):** thread 2 ends its turn at context budget at
-the Phase 1 gate. Everything finished is integrated: merge queue empty, no writers running, no
-slices awaiting integration, both local branches synced at the state-commit head. The exact next
-step is item 6 below (Phase 2 dock slice 1). A fresh orchestrator thread seeds from this file.
+**Handoff note:** thread 3 ends its turn at context budget after integrating three Phase 2 slices
+(P2-1, P2-2, P2-3), all gate-green. Everything finished is integrated: merge queue empty, no
+writers running, no slices awaiting integration, both local branches synced at `d264409`.
+A fresh orchestrator thread seeds from this file.
 
-Current head: 1311ffc + state commits on feat/agent-workspace-refactor-2 (local only — nothing
-pushed, no PR opened, per hard rules; feat/agent-workspace-refactor fast-forwarded in sync at each
-state commit). Thread 2 took over at 2026-12-25T11:45Z from thread 1 (mcp:63ff1b2d-4c17-40df-88e5-a99dee63be4d).
-Quota status: Kimi circuit-broken until 2026-12-25T15:20:43Z (16:20:43 CET) — writers on
-fallback rung 2 (Mistral 5 Flash Max) until reset, then return to Kimi per Artur's standing
-instruction (see §5). If the reset has passed when the next thread starts, re-verify the live
-catalog and prefer Kimi K3.2 Flash Max for writers again.
+Current head: `d264409` on feat/agent-workspace-refactor (local only — nothing pushed, no PR
+opened, per hard rules; feat/agent-workspace-refactor-2 fast-forwarded in sync). Thread 3 took
+over at 2026-12-25T13:39Z from thread 2 (mcp:386f4351-fe22-4e88-8fdd-d0ee59d7e0f4).
+
+**Thread 3 integrated this session (all gate-green, all Mistral writers per §4 routing):**
+- P2-1 (47ba2e9 + i18n 5f3ef36): persistent review strip + F-7 staged-text overflow marker
+- P2-2 (78057f3 + i18n 120af3e): F-8 scope/model visibility on turn target bar
+- P2-3 (ce6259f + i18n 930f884): progress line + composer final row + empty-state suggestions ≤3
+
+Suite at handoff: **1925 tests / 1878 pass / 0 fail / 47 pre-existing skips** (baseline at run
+start: 1782/1735/47/0; +143 tests added by the swarm, all passing). Coverage 83.43% total.
+chat.js ~3439 lines (from 3215 at run start). Eight pure extracted/new modules, all at 100% line
+coverage: agent-session.js, agent-turn.js, agent-composer.js, agent-transcript.js,
+agent-review-ui.js, agent-turn-target.js (+ planProgressLine in transcript, planEmptySuggestions
+in composer).
+
+**Quota status at handoff:** Kimi quota reset at **2026-12-25T15:20:43Z** (~35 min after handoff).
+Until reset: Mistral 5 Flash Max writers. After reset: route by difficulty per Artur's §4 decision
+(Kimi = hard slices touching harness logic/permissions/identity/review-apply semantics/state
+contracts; Mistral = light/medium well-pinned slices; Hy = frontend/CSS/mechanical only).
+
+**Artur's difficulty-routing decision (§4, recorded 2026-12-25):** Kimi K3.2 Flash Max → hard
+slices; Mistral 5 Flash Max → light/medium slices (deliberate load balancing, not just fallback);
+Hy 4.1 Flash free high → frontend/CSS/visual/mechanical only. Balance rule: well-pinned + tight
+brief → Mistral is enough; Mistral slice fails verification → escalate to Kimi. After reset, do
+NOT dump the whole queue on Kimi; assign per slice by difficulty with routing reason noted.
+
 Next actions in dependency order:
-1. ~~P1-7~~ DONE — MERGED ba97d17, gate GREEN (§3 row 7, §6).
-2. ~~P1-7b~~ DONE — MERGED 3e89177, gate GREEN (§3 row 8, §6). F-9 fixed; F-10 deferred to
-   Phase 2 refusal-memory review (§3b).
-3. ~~P1-2~~ DONE — MERGED 1e75c6f, gate GREEN (§3 row 9, §6), fallback Mistral writer.
-   Residual risk for Phase 3 verifier: unguarded turns.acquire() in runTurn.
-4. ~~P1-3~~ DONE — MERGED a34c215, gate GREEN (§3 row 10, §6), fallback Mistral writer;
-   contract §5 doc reference updated.
-5. ~~P1-4~~ DONE — MERGED 877560f, gate GREEN (§3 row 11, §6), fallback Mistral writer.
-   Residual risk for Phase 3 verifier: falsy frame-handle edge in createStreamPreview scheduling.
-6. ~~P1-5~~ DONE — MERGED 1311ffc, gate GREEN (§3 row 12, §6), fallback Mistral writer.
-   Named for Phase 3 verifier: extend test/history-labels.test.js scan to src/ (apply-batch
-   checkpoint call moved there; call itself verified label+kind compliant).
-7. **PHASE 1 GATE PASSED (§3e). Phase 2 dock slices per brief §04** — dispatch in this
-   order (locale files stay orchestrator-owned and chat.js-adjacent slices stay sequential where
-   they touch the same files). **Writer routing per Artur's difficulty decision (§4, 2026-12-25):**
-   Kimi K3.2 Flash Max → hard slices (harness logic, permissions, identity, review/apply semantics,
-   state contracts); Mistral 5 Flash Max → light/medium slices (mechanical, well-pinned, UI wiring,
-   i18n, tests, docs); Hy 4.1 Flash free high → frontend/CSS/mechanical only. Note routing reason
-   in each dispatch record.
-   a. ~~Dock slice 1 — review strip + F-7 overflow marker~~ **DONE — MERGED 47ba2e9 + i18n 5f3ef36,
-      gate GREEN (§3 row 13, §6)**, fallback Mistral writer (pre-dates routing decision). F-10
-      advisory returned a new finding (§3b) — candidate for a dedicated refusal-memory hardening
-      slice (Kimi routing — touches review/apply semantics).
-   b. **Dock slice 2 — scope/model visibility (F-8): NEXT.** Turn target bar shows which frame ids
-      + model + scope before send. Routing: touches what the sender sees before send (behavior-
-      sensitive display of pinned identity) — assess against §4; if well-pinned by CH-3 F-8 pins,
-      Mistral is sufficient; if the behavior risk is high, route to Kimi (quota reset 15:20:43Z).
-   c. Dock slice 3 — single progress line + composer final row (mode/model/effort/Send-Stop),
-      empty-state suggestions ≤3 context-dependent. Routing: likely Mistral (UI wiring, well-pinned).
-   d. Dock slice 4 — responsive/container queries (300/380/720 breakpoints, overlay <1200px,
-      min 420px canvas), i18n/IME behavior. Routing: CSS/container queries → Hy (frontend-only);
-      IME behavior logic → Mistral or Kimi depending on behavior sensitivity.
-8. Phase 3: independent verifier thread (fresh mistral-5-0-flash, read-only, reruns checks;
-   named lenses: the residual risks from P1-2/P1-4 diff review + the history-labels scan extension
-   from P1-5) + Hy 4.1 Flash (opencode/hy4-flash-free, variant=high) frontend/UX review
-   (advisory) + visual/perf measurement. NOT yet done — all verification so far is orchestrator
-   diff review + gate reruns, recorded honestly as such.
-9. Final handover to user with PR description; push/PR only if the user asks separately.
+1. ~~P2-1~~ DONE — MERGED 47ba2e9, gate GREEN (§3 row 13, §6).
+2. ~~P2-2~~ DONE — MERGED 78057f3, gate GREEN (§3 row 14, §6).
+3. ~~P2-3~~ DONE — MERGED ce6259f, gate GREEN (§3 row 15, §6). Deviations recorded: progress line
+   additive (full consolidation deferred to P2-4); composer wraps at 380px (→ P2-4).
+4. **P2-4 — responsive/container queries + i18n/IME (NEXT).** Container queries at 300/380/720px
+   breakpoints, overlay <1200px, min 420px canvas docked. Fix composer bar wrap at 380px (from
+   P2-3 deviation). Complete progress-line consolidation (from P2-3 deviation). IME behavior
+   (Enter during Vietnamese/Japanese IME composition must not send). Routing per §4: CSS/container
+   queries → Hy 4.1 Flash (frontend-only); IME behavior logic → assess sensitivity (likely Mistral
+   if well-pinned, Kimi if behavior-risk high). Own paths: src/agent-panel.css, index.html (chat
+   panel only), src/controllers/chat.js (responsive/IME regions only). Locale files
+   orchestrator-owned.
+5. **F-10 refusal-memory hardening slice (candidate for Kimi after 15:20:43Z reset).** New finding
+   from P2-1 advisory (§3b): on next legitimate B decision, recordDecisions persists the polluted
+   in-memory rejection log to B's slot — A's entry reaches B's storage indirectly. Also rejectIds
+   has no PROJECT_MISMATCH refusal (unlike applyReviewChanges). touches review/apply semantics →
+   hard slice → Kimi routing per §4. Smallest fix: add PROJECT_MISMATCH guard to rejectIds +
+   scope the in-memory rejectionLog per origin projectId.
+6. **PHASE 2 GATE** — full suite + eval + coverage + evidence table + pins rerun. Then:
+7. **Phase 3** — independent verifier thread (fresh mistral-5-0-flash, read-only, reruns checks;
+   named lenses: residual risks from P1-2/P1-4 diff review + history-labels scan extension from
+   P1-5 + P2-1/P2-2/P2-3 diff review notes) + Hy 4.1 Flash (opencode/hy4-flash-free, variant=high)
+   frontend/UX review (advisory) + visual/perf measurement.
+8. Final handover to user with PR description; push/PR only if the user asks separately.
 
 Mechanics that worked (keep): writer briefs with Own/Read-only/Do-not-touch paths + ≤30-line
-handoff + stop condition; worktree isolation per writer; diff review before every merge;
-rebase slice branch after removing the writer's worktree (remember: `git rebase <upstream>
-<branch>` leaves HEAD on <branch> — switch back before merging); gate on the MERGED result
-(npm test + build + eval:agent + test:coverage when controllers change + git diff --check);
-commit SWARM_STATE.md so writer worktrees (cut from parent head) see it; poll delegated writers
-with bounded bash-sleep + task_status cycles (the wait tool cannot hear T3 delegate_task
-completions; Muse's standing instruction is not to end the turn while a writer runs).
+handoff + stop condition; worktree isolation per writer; diff review before every merge; rebase
+slice branch after removing writer's worktree (remember: `git rebase <upstream> <branch>` leaves
+HEAD on <branch> — switch back before merging); gate on the MERGED result (npm test + build +
+eval:agent + test:coverage + git diff --check + pins rerun); commit SWARM_STATE.md so writer
+worktrees (cut from parent head) see it; commit i18n keys separately after merge (orchestrator-
+owned locales); poll delegated writers with bounded bash-sleep + task_status cycles; sync the
+-2 branch from its own worktree after each state commit (`git branch -f` fails when checked out
+elsewhere).
 
 ## 6. Evidence table
 
