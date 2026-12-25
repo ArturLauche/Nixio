@@ -637,6 +637,8 @@ export const messages = {
   "agent.target.frame": "枠 {index} · {text}",
   "agent.target.frameNumber": "枠 {index}",
   "agent.target.frames": "選択中の枠 {count} 件",
+  "agent.target.frameList": "枠 {list}",
+  "agent.target.model": "モデル: {model}",
   "agent.target.layer": "レイヤー: {name}",
   "agent.review.placeMove": "未配置 → 新しい枠",
   "agent.review.previewOne": "この変更をプレビュー",

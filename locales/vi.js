@@ -637,6 +637,8 @@ export const messages = {
   "agent.target.frame": "Khung {index} · {text}",
   "agent.target.frameNumber": "Khung {index}",
   "agent.target.frames": "{count} khung đã chọn",
+  "agent.target.frameList": "Khung {list}",
+  "agent.target.model": "Mô hình: {model}",
   "agent.target.layer": "Lớp: {name}",
   "agent.review.placeMove": "Chưa đặt → Khung mới",
   "agent.review.previewOne": "Xem trước mục này",

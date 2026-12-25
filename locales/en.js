@@ -637,6 +637,8 @@ export const messages = {
   "agent.target.frame": "Frame {index} · {text}",
   "agent.target.frameNumber": "Frame {index}",
   "agent.target.frames": "{count} selected frames",
+  "agent.target.frameList": "Frames {list}",
+  "agent.target.model": "Model: {model}",
   "agent.target.layer": "Layer: {name}",
   "agent.review.placeMove": "Unplaced → New frame",
   "agent.review.previewOne": "Preview this change",
