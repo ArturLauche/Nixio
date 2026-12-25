@@ -4,6 +4,29 @@ System of record for the swarm run. Updated after every merge and at least every
 Orchestrator: Mistral Vibe / mistral-5-0-flash (thinking=max, mode=auto-approve, runtimeMode=full-access).
 Integration branch: `feat/agent-workspace-refactor` (== main @ f5ddae8 at run start).
 
+### Thread 4 takeover record (2026-12-25T15:39Z)
+
+- Thread 4 (this thread) took over from thread 3 (mcp:1ee3c178-e0d7-4445-905b-0823231ecfc9) per the
+  §7 hand-off seed at the Phase 2 gate. Verified before dispatching: head `6c925ad`, working tree
+  clean, on branch `feat/agent-workspace-refactor`. Both local branches (`feat/agent-workspace-refactor`
+  and `feat/agent-workspace-refactor-2`) synced at `6c925ad`. Three worktrees present (main @ f5ddae8,
+  this worktree, -2 worktree). Nothing pushed; no PR; local only.
+- Live catalog re-verified at takeover: `acpRegistry_mistral_vibe` / `mistral-5-0-flash`
+  (canRunChild=true), `acpRegistry_codebuddy_code` / `kimi-k3.2-flash` (canRunChild=true, quota reset
+  passed 15:20:43Z), `opencode` / `opencode/hy4-flash-free` (canRunChild=true, free-tier quota
+  exhausted ~14:56Z — may be quota-blocked for review). Parent runtimeMode: full-access.
+- Artur's standing decisions (already made, not re-asked): Phase 2 gate passed; next is Phase 3
+  independent verification + final review per §7, including the escalations recorded there. Fix only
+  verified material findings through the merge queue; do not start review chains. Writer routing by
+  difficulty (§4): Kimi = hard slices, Mistral = light/medium, Hy = frontend-only. Hy final review
+  may be quota-blocked: try it, record if blocked, rely on fresh Mistral verification. Muse checks
+  every 30 min; outcome-based status in this file; escalate only Artur-level decisions. No push, no
+  PR, no merge to main, no version bump/tag/release without Artur's separate approval. When Phase 3
+  is complete, write the final handover in this file and stop.
+- Phase 3 plan (from §7): (1) dispatch fresh Mistral read-only verifier with 5 named lenses;
+  (2) try Hy frontend/UX advisory review; (3) visual/perf measurement; (4) fix only verified material
+  findings through merge queue; (5) docs update; (6) final handover in this file.
+
 ### Thread 3 takeover record (2026-12-25T13:39Z)
 
 - Thread 3 (this thread) took over from thread 2 (mcp:386f4351-fe22-4e88-8fdd-d0ee59d7e0f4) per the
