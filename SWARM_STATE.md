@@ -103,7 +103,7 @@ Finish line: page-12 three-frame scenario works end-to-end with simulated provid
 | CH-3 | Page-12 three-frame acceptance fixture with simulated provider (finish-line scenario) | writer-1 | kimi-k3.2-flash/max | MERGED e7b3d9a | swarm/ch3-page12-fixture | GREEN (incl. coverage gate) |
 | P1-1 | Phase 1: session-store extraction from chat.js (pure src/agent-session.js + thin wiring; setupChat signature unchanged) | writer-1 | kimi-k3.2-flash/max | MERGED 8f484ba | swarm/p1-1-session | GREEN |
 | P1-6 | Phase 1 parallel lane: agent-tools.js domain split with registry parity (facade signature unchanged; does not touch chat.js) | writer-2 | kimi-k3.2-flash/max | MERGED b32841f | swarm/p1-6-tools-split | GREEN |
-| P1-2 | Phase 1: turn-coordination extraction from chat.js (new pure src/agent-turn.js + thin wiring; setupChat signature, session-store API, runIdentity shape, event contract unchanged; ALL existing tests byte-identical) | writer-p1-2 | kimi-k3.2-flash/max | DISPATCHED 2026-12-25T~12:25Z, taskId `…delegate-task:p1-2-turn-coordination-r1`, from head 46212c9; delegate result verified provider/model/options, no pending approvals | swarm/p1-2-turn-coordination (writer to create) | pending handoff |
+| P1-2 | Phase 1: turn-coordination extraction from chat.js (new pure src/agent-turn.js + thin wiring; setupChat signature, session-store API, runIdentity shape, event contract unchanged; ALL existing tests byte-identical) | writer-p1-2 | mistral-5-0-flash/max (fallback rung 2; attempt 1 on kimi-k3.2-flash FAILED 12:04Z on 429 quota, zero commits, external failure) | REDISPATCHED 2026-12-25T12:10Z on Mistral per quota fallback, taskId `…delegate-task:p1-2-turn-coordination-r2`, from head dd7042b | swarm/p1-2-turn-coordination (writer to create) | pending handoff |
 | P1-3..5 | composer/picker → transcript/streaming → change-review UI extractions (sequential, one writer at a time on chat.js, after P1-2 integrates) | queue | — | queued | — | — |
 | P1-7 | F-1+F-2 run-identity & unsaved-project safety fix (contract §2 update + pin-test updates in same slice; brief 03.B pre-authorizes; Artur approved 2026-12-25) | writer-p1-7 | kimi-k3.2-flash/max | MERGED ba97d17 (F-1 aa3e99b + F-2 ba97d17) | swarm/p1-7-identity | GREEN (orchestrator gate on merged result: 1826/1779/0/47, build 552ms, eval 35/35, coverage 83.33% total / chat.js 75.62% / agent-session.js 100% / chat-storage.js 96.70%, diff-check ✓) |
 | P1-7b | F-9 fix: post-turn review decisions must write rejections to the review session's pinned origin project, never the current project (implements frozen §2 invariant; found by P1-7 writer, reproduced) | writer-p1-7b | kimi-k3.2-flash/max | MERGED 3e89177 | swarm/p1-7b-review-origin | GREEN (orchestrator gate on merged result: 1832/1785/0/47, build 677ms, eval 35/35, coverage 83.28% total / chat.js 75.39% / agent-session.js 100%, diff-check ✓) |
@@ -260,6 +260,13 @@ review: 1 new file, no existing file touched, no goldens weakened).
   Decision: (a) P1-7b dispatched immediately after this state commit, ahead of P1-2. Flagged here
   and in thread status so Artur can countermand at the next Muse check; the slice is a separate
   branch and drops cleanly if vetoed.
+- 2026-12-25T12:09Z (Muse relay of Artur's standing instruction): Kimi 429 quota event (see §5) →
+  quota fallback rung 2 activated for this phase: Mistral 5 Flash Max writes already-specced
+  frozen-contract slices (P1-2 re-dispatched on it); Hy 4.1 Flash free high remains frontend/CSS/
+  i18n/mechanical only, never harness logic. Writer concurrency lowered to 1 to reserve Mistral
+  budget for orchestration + Phase 3 verification. Mistral 429 → pause + escalate, no further
+  degradation. Kimi quota reset 16:20:43 CET → writers return to Kimi K3.2 Flash Max. Recorded as
+  a quota/fallback switch with reason; every rung gets the same brief format and the same gate.
 
 ## 5. Blockers / quota / incidents
 
@@ -290,6 +297,25 @@ incidents; writer concurrency held at the machine cap of 2 throughout.)
   refusal-memory review. Thread-2 integrated so far: P1-7 + P1-7b, both gate-green. Next: P1-2
   turn-coordination extraction (Artur decision #2). No blockers, no quota events, no resource
   incidents; writer concurrency 1 of cap 2 (chat.js slices remain sequential).
+- 2026-12-25T12:04Z **QUOTA EVENT — Kimi circuit-broken for this phase.** The P1-2 writer
+  (kimi-k3.2-flash / acpRegistry_codebuddy_code, taskId `…delegate-task:p1-2-turn-coordination-r1`)
+  FAILED with `Quota exceeded: 429 usage exceeds frequency limit … reset at 2026-12-25 23:20:43
+  UTC+8` (= 2026-12-25T15:20:43Z = 16:20:43 CET). Failure classification: EXTERNAL (provider
+  quota), not incorrect code. Impact: zero — the writer died during exploration with NO commits
+  and a clean tree (verified: worktree t3-65707b05 status/diff empty, HEAD = base 46212c9);
+  worktree removed, dead branch deleted (fully merged, no unique commits). No work entered the
+  merge queue from the failed lane.
+- 2026-12-25T12:09Z (Muse check 13:08 CET) **FALLBACK ACTIVE per Artur's standing instruction**:
+  Kimi quota exhausted until 16:20:43 CET → writer fallback rung 2 in effect: Mistral 5 Flash Max
+  (acpRegistry_mistral_vibe / mistral-5-0-flash, thinking=max, mode=auto-approve) takes
+  already-specced slices with frozen contracts (harness logic — NEVER Hy); Hy 4.1 Flash free high
+  (opencode) stays frontend/CSS/i18n/mechanical-renames only. P1-2 re-dispatched to a fresh
+  Mistral writer with the same brief and same gate (taskId `…delegate-task:p1-2-turn-coordination-r2`).
+  Writer concurrency held at 1 (not the cap of 2) to reserve Mistral budget for orchestration and
+  Phase 3 verification. If the Mistral writer also 429s: pause the slice and escalate to Artur via
+  this file — do not degrade to Hy for non-frontend code. When Kimi quota resets (16:20:43 CET),
+  writers return to Kimi K3.2 Flash Max in Codebuddy per Artur's standing instruction. Same brief
+  format and same gate on every rung (fallback model = different product).
 
 ## 7. Hand-off seed for the next orchestrator thread (updated by thread 2 at P1-7b merge)
 
