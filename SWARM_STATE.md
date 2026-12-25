@@ -152,6 +152,19 @@ Integration branch: `feat/agent-workspace-refactor` (== main @ f5ddae8 at run st
   83.86% total / chat.js 80.32% (up from 78.41% — new IME tests cover more) / all 6 modules 100%
   lines ✓, diff-check ✓. Integration head 4880318. Merge queue empty.
 
+- 2026-12-25T~16:40Z (Phase 3 visual/perf measurement — orchestrator-run, ad-hoc Playwright):
+  **5 screenshots captured, zero JS errors, zero horizontal scroll at all viewports.**
+  Screenshots in artifacts/phase3/ (gitignored): 1366×768 default + panel-open, 1920×1080,
+  1024×768, 800×768 narrow (overlay mode below 1200px breakpoint confirmed). Panel opens at
+  380px default width via Ctrl+I; composer fully usable; effort selector truncates with ellipsis
+  as designed. Visual baseline comparison NOT run (needs Node 24 per test/visual/config.json;
+  environment has Node 22 — same hold as Phase 0/1/2).
+  **Perf metrics** (headless Chromium, 1366×768, local vite preview): dock-open latency avg
+  53.6ms (min 24.3, max 110.5, 5 samples); typing latency avg 31.2ms (min 26.2, max 38.0,
+  10 samples); DOM nodes after 20 open/close cycles: 2791 (identical to initial — no DOM
+  leak); long tasks during 2s interaction window: 0. Environment: 4-core/7.8GB sandbox, not
+  the 2-core/8GB target laptop — numbers are directional, not target-machine claims.
+
 ### Thread 3 takeover record (2026-12-25T13:39Z)
 
 - Thread 3 (this thread) took over from thread 2 (mcp:386f4351-fe22-4e88-8fdd-d0ee59d7e0f4) per the
