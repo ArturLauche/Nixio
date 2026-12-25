@@ -270,9 +270,11 @@ export function setupChat({
   // P2-3 dock slice 3: one expandable progress line in the status row while a run is active.
   // The pure plan (headline segment counts + the consecutive-read grouping) lives in
   // agent-transcript.js (planProgressLine, which reuses groupTimelineTools); this closure only
-  // renders it. #chat-status keeps its plain-text role untouched — existing pins assert its exact
-  // strings — so the line adds the grouped run summary instead of replacing the status text.
-  // No percentage is shown: the harness emits no percent-complete signal and none is fabricated.
+  // renders it. P2-4b consolidation: while the progress line is visible during a run it replaces
+  // the plain-text #chat-status display (one line, not two) — #chat-status is hidden, not removed;
+  // setStatus keeps updating its textContent so existing pins on the exact strings still hold and
+  // the latest status reappears when the run ends. No percentage is shown: the harness emits no
+  // percent-complete signal and none is fabricated.
   let progressModel = null
 
   function progressRow(tool) {
@@ -304,6 +306,8 @@ export function setupChat({
     const plan = progressModel
     if (!plan || !turns.isActive()) {
       progressEl.hidden = true
+      // P2-4b consolidation: with no progress line to show, the plain-text status is visible.
+      if (statusEl) statusEl.hidden = false
       return
     }
     const segments = []
@@ -339,6 +343,10 @@ export function setupChat({
     }
     progressBodyEl.replaceChildren(...rows)
     progressEl.hidden = !segments.length && !rows.length
+    // P2-4b consolidation: one status-row line at a time. While the progress line is visible
+    // during a run, the plain-text #chat-status is hidden — its textContent keeps updating via
+    // setStatus so the latest status shows again when the run ends and the line is reverted.
+    if (statusEl) statusEl.hidden = !progressEl.hidden
   }
 
   const progressLine = {
@@ -351,6 +359,8 @@ export function setupChat({
       if (progressEl) progressEl.hidden = true
       if (progressSummaryEl) progressSummaryEl.textContent = ""
       if (progressBodyEl) progressBodyEl.replaceChildren()
+      // P2-4b consolidation: settlement reverts to the plain-text status display.
+      if (statusEl) statusEl.hidden = false
     },
   }
 

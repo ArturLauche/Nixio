@@ -657,6 +657,13 @@
   overflow: hidden;
 }
 
+/* P2-4b consolidation: while the progress line is visible during a run, #chat-status is
+   hidden via the hidden attribute — this rule makes the hide explicit (the flex context
+   would otherwise override the UA [hidden] default). */
+#chat-panel .chat-status[hidden] {
+  display: none;
+}
+
 #chat-panel .chat-status-row > .chat-status {
   flex-basis: 40%;
 }
