@@ -51,9 +51,9 @@ Integration branch: `feat/agent-workspace-refactor` (== main @ f5ddae8 at run st
 | Role | Assignment | Verified provider instance | Verified model | Options | Status |
 |---|---|---|---|---|---|
 | Orchestrator | Mistral 5 Flash Max, Mistral Vibe | `acpRegistry_mistral_vibe` | `mistral-5-0-flash` | thinking=max, mode=auto-approve | OK (this thread) |
-| Writer (default) | Kimi K3.2 Flash Max, Codebuddy | `acpRegistry_codebuddy_code` | `kimi-k3.2-flash` | thought_level=max, mode=fullAccess | OK in catalog |
-| Writer (fallback 2) | Mistral 5 Flash Max | `acpRegistry_mistral_vibe` | `mistral-5-0-flash` | thinking=max | OK in catalog |
-| Writer (fallback 3, frontend only) | Hy 4.1 Flash free high, OpenCode | `opencode` | `opencode/hy4-flash-free` | variant=high | OK in catalog |
+| Writer (hard slices) | Kimi K3.2 Flash Max, Codebuddy | `acpRegistry_codebuddy_code` | `kimi-k3.2-flash` | thought_level=max, mode=fullAccess | OK in catalog; quota reset 15:20:43Z |
+| Writer (light/medium slices) | Mistral 5 Flash Max | `acpRegistry_mistral_vibe` | `mistral-5-0-flash` | thinking=max | OK in catalog; deliberate load balancing per §4 (Artur 2026-12-25) |
+| Writer (frontend/CSS/mechanical only) | Hy 4.1 Flash free high, OpenCode | `opencode` | `opencode/hy4-flash-free` | variant=high | OK in catalog |
 | Verifier | fresh Mistral 5 Flash Max, read-only | `acpRegistry_mistral_vibe` | `mistral-5-0-flash` | thinking=max | OK in catalog |
 | Final review (frontend/UX, advisory) | Hy 4.1 Flash free high, OpenCode | `opencode` | `opencode/hy4-flash-free` | variant=high | OK in catalog |
 | Scout (read-only) | Mistral 5 Flash | `acpRegistry_mistral_vibe` | `mistral-5-0-flash` | thinking=high | dispatched |
@@ -300,6 +300,27 @@ review: 1 new file, no existing file touched, no goldens weakened).
 - Frozen BEFORE the characterisation wave and all Phase 1 consumer work.
 
 ## 4. Decisions / deferred side quests
+
+- 2026-12-25T~13:55Z (Muse relay of Artur's standing decision — QUOTA ROUTING BY DIFFICULTY,
+  effective from the next slice boundary): Kimi K3.2 Flash Max quota is the scarce resource;
+  route by difficulty to maximize it where it matters:
+  * **Kimi K3.2 Flash Max** → harder slices: harness logic, behavior-sensitive extractions,
+    anything touching permissions, identity, review/apply semantics, state contracts, or code
+    where a subtle behavioral change is the risk. Max effort stays.
+  * **Mistral 5 Flash Max** → lighter/medium slices: mechanical extractions with characterisation
+    tests already pinning behavior, straightforward UI wiring, i18n strings, test additions, docs,
+    small well-specified changes. This is now DELIBERATE load balancing, not only fallback.
+  * **Hy 4.1 Flash free high** → unchanged: frontend/CSS/visual review and mechanical frontend
+    only, never harness logic.
+  * Balance rule: well-pinned + tight brief → Mistral is enough, Kimi quota stays for the next
+    hard slice. If a Mistral slice fails verification or behavior risk turns out higher than the
+    brief assumed → escalate that slice to Kimi rather than retrying Mistral repeatedly.
+  * After the 16:20 CET reset, do NOT dump the whole queue on Kimi; assign per slice by difficulty
+    and note the routing reason in the dispatch record.
+  * Writer concurrency cap and merge queue rules unchanged.
+  * P2-1 (already running on Mistral at the time of this decision) stays on Mistral per the
+    slice-boundary rule; the new routing applies from P2-2 onward. If P2-1 fails verification,
+    escalate to Kimi per the balance rule.
 
 - SQ-1: npm audit 2 vulnerabilities (1 low, 1 critical) in devDependency tree. Deferred: dependency upgrades out of scope per run rules; smallest-fix comparison to be written if a slice needs it.
 - Main checkout's uncommitted package-lock.json change: preserved, not ours, excluded from all slices.
