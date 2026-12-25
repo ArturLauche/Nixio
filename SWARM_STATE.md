@@ -4,6 +4,131 @@ System of record for the swarm run. Updated after every merge and at least every
 Orchestrator: Mistral Vibe / mistral-5-0-flash (thinking=max, mode=auto-approve, runtimeMode=full-access).
 Integration branch: `feat/agent-workspace-refactor` (== main @ f5ddae8 at run start).
 
+---
+
+# FINAL HANDOVER — Phase 3 complete (thread 4, 2026-12-25T~16:50Z)
+
+## What the user can do right now
+
+The refactored agent harness and redesigned AI workspace dock are integrated on
+`feat/agent-workspace-refactor` @ `2f820af` (local only — nothing pushed, no PR opened).
+To try it: check out the branch, `npm ci && npm run build`, then run the app. The page-12
+three-frame scenario (select 3 frames → Ctrl/Cmd+I → shorten dialogue → review old/new on
+correct bubbles → keep 2, drop 1 → apply exactly 2 with one confirmation → one undo restores
+exactly those 2 → page switch does not retarget) is pinned green by
+`test/agent-acceptance-page12.test.js` (5/5 pass).
+
+## Final gate (orchestrator-run at 2f820af)
+
+| Check | Result |
+|---|---|
+| npm test | **1947 tests / 1900 pass / 0 fail / 47 pre-existing skips** ✓ (run-start baseline: 1782/1735/47/0; +165 tests added by the swarm, all passing) |
+| npm run build | exit 0, 641ms ✓ (pre-existing >500kB agent-chunk warning only) |
+| npm run eval:agent | **35/35 cases passed** ✓ |
+| npm run test:coverage | **83.86% total** (floor 25%); chat.js 80.32%; all 6 extracted modules 100% lines ✓ |
+| git diff --check | exit 0 ✓ |
+| Independent verifier reproduction | Same numbers independently reproduced by fresh Mistral verifier at 13bc34a ✓ |
+
+## Phase 3 verification summary
+
+**Technical verifier** (fresh Mistral 5 Flash Max, read-only, worktree-isolated, read diff+spec
+directly, reran all checks): **0 MATERIAL, 3 MINOR, 3 PASS** across 6 lenses.
+- Lens A (P1-2 unguarded acquire): PASS — theoretical non-issue (synchronous guard path)
+- Lens B (P1-4 falsy frame-handle): PASS — theoretical non-issue (W3C spec: rAF never returns 0)
+- Lens C (history-labels scan gap): MINOR → FIXED in P3-F2 (4880318)
+- Lens D (IME keyCode 229): MINOR → FIXED in P3-F2 (4880318), pre-fix red proof
+- Lens E (P2-4a deviations): MINOR — accepted, documented (effort hidden at 300px, no JS popover-flip)
+- Lens F (finish-line scenario): PASS — 5/5 acceptance tests drive real setupChat→harness→registry→review→apply
+
+**Frontend/UX reviewer** (Mistral 5 Flash Max replacing quota-blocked Hy): **2 MATERIAL, 6 MINOR, 2 COSMETIC**.
+- MATERIAL-1/2 (hardcoded VI aria-labels): FIXED in P3-F1 (cb2693e + glue d3bd818)
+- MINOR: 3 more i18n aria gaps (FIXED in P3-F1), hardcoded "Tools"/"Think" (FIXED in P3-F1),
+  visual token deviations (pre-existing, deferred), textarea focus outline (valid pattern, deferred),
+  global Ctrl+I IME guard (edge case, deferred)
+- COSMETIC: .chat-jump shadow, nested bordered diffs (deferred)
+
+**Hy 4.1 Flash review**: QUOTA-BLOCKED (second quota event of the run, ~15:43Z). Recorded per
+Artur's standing decision; replaced by fresh Mistral frontend reviewer. Hy wrote zero slices and
+reviewed zero slices this run.
+
+## Swarm accounting
+
+### Slices by model (integrated, gate-passing)
+
+| Model | Slices | Count |
+|---|---|---|
+| Kimi K3.2 Flash Max (Codebuddy) | SM-1, CH-1, CH-2, CH-3, P1-1, P1-6, P1-7, P1-7b, F-10 | 9 |
+| Mistral 5 Flash Max | P1-2, P1-3, P1-4, P1-5, P2-1, P2-2, P2-3, P2-4a, P2-4b, P3-F1, P3-F2 | 11 |
+| Hy 4.1 Flash free (OpenCode) | none (quota-blocked on both attempts) | 0 |
+
+### Quota events and fallback switches
+
+1. **2026-12-25T12:04Z**: Kimi 429 quota → circuit-broken until 15:20:43Z. Fallback rung 2
+   activated: Mistral writers for P1-2 through P2-4b. Zero commits lost.
+2. **2026-12-25T~14:56Z**: Hy free tier exhausted → P2-4a re-routed from Hy to Mistral.
+   Zero commits lost.
+3. **2026-12-25T15:20:43Z**: Kimi quota reset passed → F-10 dispatched to Kimi (first Kimi
+   slice after reset, hard slice per §4 routing).
+4. **2026-12-25T~15:43Z**: Hy free tier still exhausted → Phase 3 Hy review quota-blocked.
+   Replaced by Mistral frontend reviewer per Artur's standing decision.
+
+### Merge queue history (Phase 3)
+
+| # | Branch | SHA | Slice | Gate |
+|---|---|---|---|---|
+| 16 | swarm/p3-f1-i18n | cb2693e (+glue d3bd818, test fix 50964fb) | P3-F1: i18n hardening (6 findings) | 1945/1898/0/47, build 770ms, eval 35/35, coverage 83.86% ✓ |
+| 17 | swarm/p3-f2-ime-scan | 4880318 | P3-F2: IME 229 + history-labels scan | 1947/1900/0/47, build 606ms, eval 35/35, coverage 83.86% ✓ |
+
+### Review/verification share
+
+Phase 3 dispatched 4 review/verify tasks (technical verifier, Hy review [failed-quota],
+Mistral frontend reviewer, plus 2 fix writers). Review threads: 3 of 4 completed (Hy quota-blocked).
+Fix slices: 2 (P3-F1, P3-F2), both gate-green. No review chains — one material pass per coherent
+change, findings consolidated before fixes dispatched.
+
+### Resource incidents
+
+None. No builds terminated, no memory/swap pressure, no concurrency changes needed.
+Writer concurrency held at machine cap (2) throughout; chat.js-adjacent slices kept sequential.
+
+### Wrong-model / wrong-permission incidents
+
+None. All delegates verified against live catalog at dispatch time.
+
+## Held items (with reasons)
+
+| Item | Reason |
+|---|---|
+| npm run test:visual | Needs Node 24 per test/visual/config.json; environment has Node 22. Ad-hoc Playwright screenshots taken instead (5 viewports, zero errors, zero horizontal scroll). |
+| npm run test:desktop | No Electron environment in this sandbox. |
+| npm run test:onboarding | Pre-existing environment failure (9 fail, 'fetch failed' — no browser/server), verified identical at run-start baseline f5ddae8. |
+| Hy 4.1 Flash frontend review | Free-tier quota exhausted (2nd event). Replaced by Mistral frontend reviewer. |
+| Effort-into-model-menu at 300px (P2-4a deviation) | CSS-only cannot relocate a select into a menu; needs JS slice. Accepted, documented in CSS comments. Value still applies and is settable in Settings. |
+| Vertical popover flip near top edge (P2-4a deviation) | No JS getBoundingClientRect flip logic; CSS anchors + max-height caps bound clipping. Accepted, documented. |
+| Visual token deviations (--ap-r-xs:2px, 10-14px glyphs, 2/5/6px spacing) | Pre-existing tokens, not refactor regressions. Deferred. |
+| Global Ctrl+I IME guard (workbench.js:947) | Edge case: Ctrl+I during active IME composition. Pre-existing, narrow exposure. Deferred. |
+| SQ-1: npm audit 2 vulnerabilities | Dependency upgrades out of scope per run rules. |
+| Overflow measurement on real canvas | Headless tests assert honest "Not checked"; real canvas 2d measurement awaits browser run (Node 24). |
+
+## How to re-check
+
+```bash
+git checkout feat/agent-workspace-refactor  # at 2f820af
+npm ci
+npm test                                    # expect 1947/1900/0/47
+npm run build                               # expect exit 0
+npm run eval:agent                          # expect 35/35
+npm run test:coverage                       # expect 83.86% total
+npx node --test test/agent-acceptance-page12.test.js  # expect 5/5 (finish-line scenario)
+```
+
+## Rollback
+
+See docs/architecture.md §9 for per-slice revert commits. Full rollback:
+`git revert --no-commit f5ddae8..HEAD`.
+
+---
+
 ### Thread 4 takeover record (2026-12-25T15:39Z)
 
 - Thread 4 (this thread) took over from thread 3 (mcp:1ee3c178-e0d7-4445-905b-0823231ecfc9) per the
