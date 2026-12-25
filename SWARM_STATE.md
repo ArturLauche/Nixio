@@ -52,6 +52,38 @@ Integration branch: `feat/agent-workspace-refactor` (== main @ f5ddae8 at run st
   writing or reviewing any slice this run (P2-4a was re-routed from Hy to Mistral after the first
   Hy quota event §5).
 
+- 2026-12-25T~15:55Z (Phase 3 frontend/UX review RESULT — Mistral reviewer, replacing Hy):
+  **2 MATERIAL, 6 MINOR, 2 COSMETIC findings.** Full report in reviewer handoff; consolidated here:
+  * **MATERIAL-1 (i18n)**: index.html:1058 panel landmark `aria-label="Trợ lý AI Harness"` hardcoded
+    Vietnamese, no `data-i18n` — en/ja screen readers get Vietnamese. Violates brief §04.7 ("Every
+    string goes through locales/vi.js, en.js, ja.js").
+  * **MATERIAL-2 (i18n)**: index.html:1099 sr-only input label "Tin nhắn cho trợ lý AI" hardcoded
+    Vietnamese, no `data-i18n`.
+  * MINOR: index.html:1107/1125/1128 (`#chat-composer-more-menu`, `#chat-composer-more-btn`,
+    `#chat-stop`) lack `data-i18n-aria-label` despite key `agent.composer.more` existing;
+    chat.js:615-616 hardcode `"Tools"`/`"Think"`; visual token deviations (`--ap-r-xs:2px` vs 4-6px
+    rule, 10-14px glyphs vs 16px, 2/5/6px spacing vs 4/8/12/16 — pre-existing tokens, not
+    refactor regressions); composer textarea `outline:none` relying on parent `:focus-within`
+    (valid pattern, non-standard); global Ctrl+I handler at workbench.js:947 lacks `isComposing`
+    check (edge case: Ctrl+I during active IME composition toggles panel mid-composition).
+  * COSMETIC: `.chat-jump` popover shadow on a button; nested bordered diffs in cards.
+  * Responsive (300/380/720px): PASS — effort hidden at 300px, composer wraps by design at 380px,
+    side-by-side diffs at 720px, no horizontal scroll. i18n key consistency across 3 locales: PASS
+    (447 `agent.*` keys each). A11y patterns (focus-visible, aria-live, radiogroup arrows, Esc
+    order, reduced-motion): PASS.
+  * Reviewer could not run build (node_modules absent in its worktree) — all verdicts static
+    analysis. Orchestrator will verify MATERIAL findings against source before dispatching fixes.
+
+- 2026-12-25T~15:58Z (Phase 3 fix dispatch): **P3-F1 i18n hardening slice dispatched** to Mistral
+  5 Flash Max writer (routing per §4: i18n/mechanical = light slice). taskId
+  `…delegate-task:p3-f1-i18n-fix-r1`, worktree-isolated. Scope: 6 verified findings —
+  index.html:1058 (panel aria-label), :1099 (sr-only input label), :1107 (composer-more-menu
+  aria-label), :1125 (composer-more-btn aria-label+title), :1128 (stop aria-label), chat.js:615-616
+  (hardcoded "Tools"/"Think" cap badges). Writer owns index.html + chat.js only; locale files stay
+  orchestrator-owned — writer hands new key strings (agent.panel.label, agent.input.label,
+  agent.cap.tools, agent.cap.think) to orchestrator for separate locale commit. Orchestrator
+  verified all 6 findings against source at ed8d3e7 before dispatch.
+
 ### Thread 3 takeover record (2026-12-25T13:39Z)
 
 - Thread 3 (this thread) took over from thread 2 (mcp:386f4351-fe22-4e88-8fdd-d0ee59d7e0f4) per the
@@ -182,7 +214,8 @@ Finish line: page-12 three-frame scenario works end-to-end with simulated provid
 | P2-3 | Phase 2 dock slice 3: single progress line (expandable, groups read tools) + composer final row (mode/model/effort/Send-Stop compact) + empty-state suggestions ≤3 context-dependent | writer-p2-3 | **mistral-5-0-flash/max** (routing per §4: UI wiring slice, well-specified targets) | MERGED ce6259f (+ i18n 930f884) | swarm/p2-3-progress-composer (worktree t3-6a6f51f2, rebased conflict-free) | GREEN (orchestrator gate on merged result: 1925/1878/0/47, build 627ms, eval 35/35, coverage 83.43% total / chat.js 76.62% / agent-composer.js+agent-transcript.js 100% lines, diff-check ✓, pins 71/71 ✓); source 445 within cap; deviations: progress line additive not replacement (full consolidation → slice 4), composer wraps at 380px (→ slice 4 container queries) |
 | P2-4a | Phase 2 dock slice 4a: container queries + responsive CSS for agent panel (300/380/720 breakpoints, composer wrap fix, no horizontal scrollbar). CSS-only slice. | writer-p2-4a | **mistral-5-0-flash/max** (re-routed from Hy — Hy free tier quota exhausted §5; CSS work is well-specified, Mistral sufficient per balance rule §4) | MERGED 825c229 | swarm/p2-4a-container-queries (worktree t3-4f693839, rebased conflict-free) | GREEN (orchestrator gate on merged result: 1925/1878/0/47, build 570ms, diff-check ✓; CSS-only — no eval/coverage needed); source 90 lines (under 200 floor — recorded deviation: concise pinned-send approach); also fixed pre-existing popover top-inheritance bug |
 | F-10 | F-10 refusal-memory hardening: (1) add PROJECT_MISMATCH guard to rejectIds (mirroring applyReviewChanges F-9 pattern); (2) scope in-memory rejectionLog per projectId (currently session-global, causes cross-project contamination). Pre-fix red proof required. | writer-f10 | **kimi-k3.2-flash/max** (routing per §4: HARD slice — touches review/apply semantics + cross-project data integrity; FIRST Kimi slice after quota reset 15:20:43Z) | MERGED c3e3e14 | swarm/f10-refusal-memory (worktree t3-7f1b3b45, rebased conflict-free) | GREEN (orchestrator gate on merged result: 1930/1883/0/47, build 607ms, eval 35/35, coverage 83.43% total / agent-session.js 100% lines / agent-review-ui.js 100% lines, diff-check ✓, pins 70/70 ✓); pre-fix red proof: 4 tests fail on unfixed code, all pass after; source 28 lines (focused bug fix, under floor — recorded); no new i18n keys |
-| P2-4b | Phase 2 dock slice 4b: IME behavior verification + hardening (Enter during vi/ja IME composition must not send) + progress-line consolidation (replace #chat-status plain text during runs, not additive). LAST Phase 2 slice before gate. | writer-p2-4b | **mistral-5-0-flash/max** (routing per §4: IME guard is well-pinned existing behavior; progress consolidation is UI wiring) | RUNNING | swarm/p2-4b-ime-progress (worktree) | taskId: node:delegated-task:command%3Amcp%3A158f712f-f2e0-4e4d-9e65-9b659fd56f77%3Adelegate-task%3Ap2-4b-ime-progress-r1 |
+| P2-4b | Phase 2 dock slice 4b: IME behavior verification + hardening (Enter during vi/ja IME composition must not send) + progress-line consolidation (replace #chat-status plain text during runs, not additive). LAST Phase 2 slice before gate. | writer-p2-4b | **mistral-5-0-flash/max** (routing per §4: IME guard is well-pinned existing behavior; progress consolidation is UI wiring) | MERGED d5c5ac0 | swarm/p2-4b-ime-progress (worktree) | GREEN (Phase 2 gate §3f) |
+| P3-F1 | Phase 3 fix: i18n hardening for agent panel — 6 verified MATERIAL/MINOR findings from frontend review (hardcoded VI aria-labels at index.html:1058/:1099/:1107/:1125/:1128, hardcoded "Tools"/"Think" at chat.js:615-616). Locale files orchestrator-owned; writer hands new key strings. | writer-p3-f1 | **mistral-5-0-flash/max** (routing per §4: i18n/mechanical = light slice) | RUNNING | swarm/p3-f1-i18n (worktree) | taskId: node:delegated-task:command%3Amcp%3Adcba0379-30c3-4488-af39-d340e3d67ebb%3Adelegate-task%3Ap3-f1-i18n-fix-r1 |
 
 ## 3. Merge queue history
 
