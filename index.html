@@ -1055,7 +1055,7 @@
       </div>
     </form>
   </dialog>
-  <aside id="chat-panel" class="chat-panel" aria-label="Trợ lý AI Harness" hidden>
+  <aside id="chat-panel" class="chat-panel" aria-label="Trợ lý AI Harness" data-i18n-aria-label="agent.panel.label" hidden>
     <div class="chat-header agent-header">
       <div class="chat-title-group">
         <h2 data-i18n="agent.title">Agent</h2>
@@ -1096,7 +1096,7 @@
     </div>
     <form id="chat-form" class="chat-composer agent-composer">
       <div id="chat-attachments" class="agent-chips" role="list" aria-label="Ngữ cảnh đính kèm" data-i18n-aria-label="agent.context.label" hidden></div>
-      <label class="sr-only" for="chat-input">Tin nhắn cho trợ lý AI</label>
+      <label class="sr-only" for="chat-input" data-i18n="agent.input.label">Tin nhắn cho trợ lý AI</label>
       <textarea id="chat-input" rows="1" placeholder="Hỏi hoặc giao việc… (@ đính kèm, / lệnh)" data-i18n-placeholder="agent.input.placeholder" aria-autocomplete="list" aria-controls="chat-mention-menu"></textarea>
       <div id="chat-mention-menu" class="agent-popover agent-mention-menu" role="listbox" aria-label="Đính kèm ngữ cảnh" data-i18n-aria-label="agent.mention.label" hidden></div>
       <div id="chat-slash-menu" class="agent-popover agent-slash-menu" role="listbox" aria-label="Lệnh nhanh" data-i18n-aria-label="agent.slash.label" hidden></div>
