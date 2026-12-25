@@ -41,6 +41,10 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  /* P2-4a: the shell sizes the panel with --agent-w (300–720px, definite width), so the panel
+     itself is the query container and its children adapt to the dock's real width, not the
+     viewport. Inline-size containment is safe here because the width never depends on content. */
+  container: agent-panel / inline-size;
   background: var(--ap-bg);
   color: var(--ap-text);
   font-family: var(--font-sans, system-ui, sans-serif);
@@ -1974,6 +1978,8 @@
 #chat-panel .agent-slash-menu,
 #chat-panel .agent-model-popover {
   position: absolute;
+  top: auto; /* the base .agent-popover rule sets top: calc(100% + 2px); without this reset the
+                over-constrained box ignores bottom and opens downward, off the panel's bottom edge */
   left: 8px;
   right: 8px;
   bottom: calc(100% + 4px);
@@ -2372,4 +2378,88 @@
   color: var(--ap-muted);
   font-size: var(--ap-fs-small);
   line-height: 1.5;
+}
+
+/* ---- P2-4a dock slice 4a: container queries & responsive rules -------------------------------- */
+/* The shell sizes #chat-panel with --agent-w (300–720px, border-box) and the panel keeps its 1px
+   left border, so the query container's content box is 1px narrower than the nominal panel width.
+   The breakpoints below are written against the content box: 378px = panel 379px, 718px = panel
+   719px, 719px = panel 720px — so the rules switch exactly at the 300/380/720 panel widths the
+   workbench layout clamps to (agentMin/agentDefault/agentMax). */
+
+@container agent-panel (max-width: 718px) {
+  /* Panel ≤719px: mode + model + effort + Send/Stop cannot always share one line (wide
+     Vietnamese/Japanese labels need ~545–554px), so pin Send/Stop to the bar's bottom-right
+     corner — wrapping can then never strand the primary action on its own line or push it out —
+     and reserve its column with padding so no control ever slides underneath it. Mode labels
+     ellipsize (full text stays in the title tooltip) instead of overflowing when squeezed. */
+  #chat-panel .agent-composer-bar {
+    position: relative;
+    padding-right: 30px;
+  }
+
+  #chat-panel :is(.agent-send, .agent-stop) {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+  }
+
+  #chat-panel .agent-modes {
+    min-width: 0;
+  }
+
+  #chat-panel .agent-mode {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@container agent-panel (max-width: 378px) {
+  /* Panel 300–379px (narrow dock): hide the standalone effort select so the composer settles on
+     two lines with mode and Send/Stop prioritized. Effort stays settable in Settings and its
+     value still applies (the controller reads the select unless it carries [hidden]); relocating
+     the control into the model menu itself needs the JS slice. Shrink the model trigger and the
+     header badge so long model names ellipsize instead of pushing chrome out of the panel. */
+  #chat-panel .agent-effort-select {
+    display: none;
+  }
+
+  #chat-panel .agent-model-trigger {
+    max-width: 96px;
+  }
+
+  #chat-panel .agent-mode {
+    padding: 0 4px;
+  }
+
+  #chat-panel .chat-header .chat-badge {
+    max-width: 96px;
+  }
+}
+
+@container agent-panel (min-width: 379px) and (max-width: 718px) {
+  /* Panel 380–719px (default dock — a 1366×768 laptop sits at the 380px default): every control
+     stays visible and the pinned Send/Stop from the shared rule keeps the composer fully usable
+     while the bar wraps to two lines. Ellipsize the header title so a long model badge can never
+     push the header actions out. */
+  #chat-panel .chat-header h2 {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@container agent-panel (min-width: 719px) {
+  /* Panel ≥720px (widest dock): the composer fits on one line in DOM order, so the pinned
+     Send/Stop above does not apply. When a review row carries two text versions (two .agent-diff
+     blocks, rendered by the JS slice), place them side by side; every other child keeps the full
+     row width. With the single inline word-diff the panel renders today, nothing changes. */
+  #chat-panel .agent-review-main:has(> .agent-diff + .agent-diff) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 12px;
+  }
+
+  #chat-panel .agent-review-main:has(> .agent-diff + .agent-diff) > :not(.agent-diff) {
+    grid-column: 1 / -1;
+  }
 }
