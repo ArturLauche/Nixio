@@ -1498,13 +1498,20 @@ export function setupChat({
 
   // ---- Change review -------------------------------------------------------------------------
 
-  function rememberDecisions(applied, rejected) {
-    session.recordDecisions(applied, rejected)
+  function rememberDecisions(applied, rejected, projectId) {
+    session.recordDecisions(applied, rejected, projectId)
   }
 
   // Applies the changes the user picked as ONE named history action, and remembers what was
   // refused so a later turn cannot quietly propose the same thing again.
   function applyReviewChanges(review, ids, { rejectOthers = true } = {}) {
+    // A review callback can outlive its project (detached card DOM or unnotified projectId change).
+    // Refuse before touching pages, form state or rejection memory; switching back re-enables it.
+    if (review && review.projectId !== state.projectId) {
+      const openCount = review.changes?.filter((change) => change.status !== "applied" && change.status !== "rejected").length ?? 0
+      setStatus(t("agent.review.conflicts", { count: openCount || review.changes?.length || 0 }))
+      return { applied: [], rejected: [], conflicted: [], refused: true, reason: "PROJECT_MISMATCH" }
+    }
     if (projectBusy?.()) {
       reportBusy()
       return { applied: [], rejected: [], conflicted: [] }
@@ -1517,13 +1524,13 @@ export function setupChat({
       ids,
       glossaryField: byId("translation-glossary"),
       rejectOthers,
-      projectId: state.projectId,
+      projectId: review?.projectId ?? null,
     })
     if (outcome.applied.length) {
       outcome.actionToken = checkpoint(before, { label: reviewActionLabel(outcome.applied, outcome.rejected), kind: "ai" })
       render?.()
     }
-    rememberDecisions(outcome.applied, outcome.rejected)
+    rememberDecisions(outcome.applied, outcome.rejected, review?.projectId ?? null)
     return outcome
   }
 
@@ -1823,7 +1830,7 @@ export function setupChat({
         setStatus(t("agent.review.noneSelected"))
         return
       }
-      rememberDecisions([], rejected)
+      rememberDecisions([], rejected, review?.projectId ?? null)
       refresh()
       setStatus(t("agent.review.rejected", { count: rejected.length }))
     }

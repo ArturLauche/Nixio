@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { registerHooks } from "node:module"
 import test from "node:test"
 import { translate } from "../src/i18n.js"
-import { listProjectConversations, loadProjectChatSession, saveProjectChatSession } from "../src/chat-storage.js"
+import { listProjectConversations, loadProjectChatSession, loadProjectRejections, saveProjectChatSession, saveProjectRejections } from "../src/chat-storage.js"
 
 // Pass-through wrapper around runAgentTurn: chat.js derives runIdentity internally and only exposes
 // conversationId through continuation state on capped turns, so we record the arguments it hands to
@@ -88,6 +88,8 @@ function findAll(root, predicate, found = []) {
 }
 
 const byClass = (root, className) => findAll(root, (node) => node.className === className)
+const byAriaLabel = (root, label) => findAll(root, (node) => node["aria-label"] === label)
+const byButtonText = (root, text) => findAll(root, (node) => node.tagName === "BUTTON" && node.textContent === text)
 
 function textOf(node) {
   if (!node) return ""
@@ -186,12 +188,17 @@ async function createHarness({ prepareStorage, projectId = "project-1", pages = 
 
   const replaySaves = []
   const notifications = []
+  const checkpoints = []
   const state = { pages, projectId, selectedBoxIds: new Set(), boxId: null }
   const { setupChat } = await import("../src/controllers/chat.js")
   const chat = setupChat({
     state,
     byId,
-    checkpoint(snapshot, meta) { return { id: "edit-1", snapshot, meta } },
+    checkpoint(snapshot, meta) {
+      const token = { id: `edit-${checkpoints.length + 1}`, snapshot, meta }
+      checkpoints.push(token)
+      return token
+    },
     editorSnapshot: () => ({}),
     render() {},
     selectedPage: () => state.pages[0] ?? null,
@@ -222,6 +229,7 @@ async function createHarness({ prepareStorage, projectId = "project-1", pages = 
   return {
     byId,
     chat,
+    checkpoints,
     chips,
     fetchCalls,
     notifications,
@@ -620,4 +628,152 @@ test("active session keeps one conversationId across save, project switch reopen
   assert.equal(harness.runIdentities[2].runIdentity.conversationId, idA, "reopened project session continues under its persisted conversationId")
   assert.equal(loadProjectChatSession("project-1").conversationId, idA)
   assert.equal(loadProjectChatSession("project-1").version, 1)
+})
+
+function reviewPage(id = "p1") {
+  return {
+    id,
+    name: `${id}.png`,
+    image: { naturalWidth: 800, naturalHeight: 1200 },
+    boxes: [
+      { id: `${id}-b1`, text: "Cũ 1", x: 0.1, y: 0.1, w: 0.3, h: 0.1, size: 24, font: "Arial", color: "#000000", align: "center" },
+      { id: `${id}-b2`, text: "Cũ 2", x: 0.1, y: 0.3, w: 0.3, h: 0.1, size: 24, font: "Arial", color: "#000000", align: "center" },
+    ],
+    unplaced: [],
+  }
+}
+
+const geminiBatchCalls = (calls) => Promise.resolve({
+  ok: true,
+  status: 200,
+  headers: { get: () => "application/json" },
+  json: async () => ({ candidates: [{ content: { role: "model", parts: calls.map(({ name, args }) => ({ functionCall: { name, args } })) } }] }),
+})
+
+async function proposeTwoChanges(harness, page) {
+  harness.setFetch((index) => (
+    index === 0
+      ? geminiBatchCalls([
+        { name: "update_box", args: { boxId: page.boxes[0].id, text: "Mới 1" } },
+        { name: "update_box", args: { boxId: page.boxes[1].id, text: "Mới 2" } },
+      ])
+      : geminiText("Đã đề xuất hai thay đổi.")
+  ))
+  harness.submit("Sửa hai khung")
+  await drain()
+  const card = byClass(harness.byId("chat-messages"), "chat-review-card").at(-1)
+  assert.ok(card, "turn rendered a review card")
+  assert.equal(byClass(card, "chat-review-item").length, 2)
+  return card
+}
+
+const rejectRowButton = (card, index) => byAriaLabel(byClass(card, "chat-review-item")[index], translate("vi", "agent.review.rejectOne"))[0]
+const acceptRowButton = (card, index) => byAriaLabel(byClass(card, "chat-review-item")[index], translate("vi", "agent.review.acceptOne"))[0]
+const acceptAllButton = (card) => byButtonText(card, translate("vi", "agent.review.acceptAll"))[0]
+const rejectionsRaw = () => globalThis.localStorage.getItem("khung-thoai-ai-rejections")
+
+test("F-9: late review decisions after an A→B switch never write B rejections, touch pages, checkpoint, or alter B records", async () => {
+  const pagesA = [reviewPage("pa")]
+  const pagesB = [reviewPage("pb")]
+  const harness = await createHarness({
+    projectId: "project-a",
+    pages: pagesA,
+    prepareStorage: () => {
+      saveProjectChatSession("project-2", { history: bSeedHistory, todos: [] })
+      saveProjectRejections("project-2", [{ key: "b-existing", value: "b-value" }])
+    },
+  })
+  const card = await proposeTwoChanges(harness, pagesA[0])
+  const replayCountAfterTurn = harness.replaySaves.length
+  assert.ok(replayCountAfterTurn > 0 && harness.replaySaves.every((entry) => entry.projectId === "project-a"))
+
+  harness.state.projectId = "project-2"
+  harness.state.pages = pagesB
+  harness.chat.syncProjectSession()
+  assert.equal(byClass(harness.byId("chat-messages"), "chat-review-card").length, 0, "switch unmounted A's review card")
+  const bRejectionsBefore = loadProjectRejections("project-2")
+  const rejectionsMapBefore = JSON.parse(rejectionsRaw())
+
+  // Late reject (rememberDecisions path) on a detached row button writes A's origin, never B.
+  rejectRowButton(card, 0).click()
+  assert.deepEqual(loadProjectRejections("project-2"), bRejectionsBefore, "B rejection storage unchanged by late reject")
+  assert.deepEqual(JSON.parse(rejectionsRaw())["project-2"], rejectionsMapBefore["project-2"], "stored B slot untouched")
+  assert.ok(loadProjectRejections("project-a").some((entry) => entry.key.startsWith("pa|")), "late rejection persisted under origin A")
+  assert.equal(pagesA[0].boxes[0].text, "Cũ 1", "reject never writes pages")
+
+  // Late apply on the remaining pending row and accept-all are refused while B is open.
+  acceptRowButton(card, 1).click()
+  assert.equal(harness.status(), translate("vi", "agent.review.conflicts", { count: 1 }), "refusal reason surfaced via status")
+  acceptAllButton(card).click()
+  assert.equal(pagesA[0].boxes[0].text, "Cũ 1")
+  assert.equal(pagesA[0].boxes[1].text, "Cũ 2", "origin pages untouched while another project is open")
+  assert.equal(pagesB[0].boxes[0].text, "Cũ 1")
+  assert.equal(pagesB[0].boxes[1].text, "Cũ 2", "destination pages untouched")
+  assert.equal(harness.checkpoints.length, 0, "no checkpoint recorded for refused applies")
+  assert.deepEqual(loadProjectRejections("project-2"), bRejectionsBefore)
+  assert.deepEqual(loadProjectChatSession("project-2").history, bSeedHistory, "B session history untouched")
+  assert.equal(harness.replaySaves.length, replayCountAfterTurn, "no extra replay writes after turn end")
+})
+
+test("F-9: normal review decisions in the origin project still write origin rejections and apply with one checkpoint", async () => {
+  const pageA = reviewPage("pa")
+  const harness = await createHarness({ projectId: "project-a", pages: [pageA] })
+  const card = await proposeTwoChanges(harness, pageA)
+
+  rejectRowButton(card, 0).click()
+  assert.equal(loadProjectRejections("project-a").length, 1, "origin rejection persisted in origin storage")
+  assert.deepEqual(loadProjectRejections("project-2"), [])
+
+  acceptRowButton(card, 1).click()
+  assert.equal(pageA.boxes[1].text, "Mới 2", "apply in origin updates origin pages")
+  assert.equal(pageA.boxes[0].text, "Cũ 1")
+  assert.equal(harness.checkpoints.length, 1)
+  assert.equal(loadProjectRejections("project-a").length, 1, "unrelated rejection memory kept")
+})
+
+test("F-9: A→B→A switch back re-enables applying the origin review on origin pages", async () => {
+  const pagesA = [reviewPage("pa")]
+  const pagesB = [reviewPage("pb")]
+  const harness = await createHarness({ projectId: "project-a", pages: pagesA })
+  const card = await proposeTwoChanges(harness, pagesA[0])
+
+  harness.state.projectId = "project-2"
+  harness.state.pages = pagesB
+  harness.chat.syncProjectSession()
+  acceptAllButton(card).click()
+  assert.equal(pagesA[0].boxes[0].text, "Cũ 1")
+  assert.equal(harness.checkpoints.length, 0)
+
+  harness.state.projectId = "project-a"
+  harness.state.pages = pagesA
+  harness.chat.syncProjectSession()
+  acceptAllButton(card).click()
+  assert.deepEqual(pagesA[0].boxes.map((box) => box.text), ["Mới 1", "Mới 2"], "apply succeeds once origin A is open again")
+  assert.deepEqual(pagesB[0].boxes.map((box) => box.text), ["Cũ 1", "Cũ 2"])
+  assert.equal(harness.checkpoints.length, 1)
+  assert.deepEqual(loadProjectRejections("project-2"), [], "nothing written to B rejection storage")
+})
+
+test("F-9: falsy-origin review rejections stay memory-only after switching to a saved project and apply is refused", async () => {
+  for (const emptyOrigin of [null, ""]) {
+    const pagesUnsaved = [reviewPage("pu")]
+    const pagesDest = [reviewPage("pd")]
+    const harness = await createHarness({ projectId: emptyOrigin, pages: pagesUnsaved })
+    const card = await proposeTwoChanges(harness, pagesUnsaved[0])
+
+    harness.state.projectId = "project-dest"
+    harness.state.pages = pagesDest
+    harness.chat.syncProjectSession()
+
+    rejectRowButton(card, 0).click()
+    assert.deepEqual(loadProjectRejections("project-dest"), [], "late rejection did not write destination storage")
+    assert.equal(rejectionsRaw(), null, "falsy-origin rejection never touches rejection storage key")
+
+    acceptAllButton(card).click()
+    assert.equal(harness.status(), translate("vi", "agent.review.conflicts", { count: 1 }))
+    assert.deepEqual(pagesUnsaved[0].boxes.map((box) => box.text), ["Cũ 1", "Cũ 2"])
+    assert.deepEqual(pagesDest[0].boxes.map((box) => box.text), ["Cũ 1", "Cũ 2"])
+    assert.equal(harness.checkpoints.length, 0)
+    assert.equal(rejectionsRaw(), null)
+  }
 })

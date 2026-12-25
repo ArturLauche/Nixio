@@ -151,11 +151,14 @@ export function createAgentSession({
     if (projectId) store.clearProjectChatSession(projectId)
   }
 
-  function recordDecisions(applied = [], rejected = []) {
-    const projectId = resolveTurnProject()
+  function recordDecisions(applied = [], rejected = [], projectId) {
+    // After endTurn, resolveTurnProject() falls back to the currently open project. Review callbacks
+    // pass their pinned origin explicitly so post-turn decisions never land in another project, and
+    // an explicit falsy origin stays memory-only instead of falling through to getProjectId().
+    const targetProjectId = projectId === undefined ? resolveTurnProject() : projectId
     if (rejected.length) rejectionLog = recordRejections(rejectionLog, rejected)
     if (applied.length) rejectionLog = clearRejections(rejectionLog, applied)
-    if ((applied.length || rejected.length) && projectId) store.saveProjectRejections(projectId, rejectionLog)
+    if ((applied.length || rejected.length) && targetProjectId) store.saveProjectRejections(targetProjectId, rejectionLog)
   }
 
   return Object.freeze({

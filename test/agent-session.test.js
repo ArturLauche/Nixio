@@ -250,6 +250,42 @@ test("recordDecisions updates rejection memory and persists only for non-empty d
   assert.deepEqual(unsaved.calls, [], "rejections stay in memory only without a projectId")
 })
 
+test("recordDecisions with explicit projectId writes origin rejections after endTurn instead of current project", () => {
+  const { session, state, calls } = makeHarness({ projectId: "project-a" })
+  const change = { kind: "text", pageId: "page-1", boxId: "box-1", field: "text", value: "short text" }
+  session.beginTurn("project-a")
+  session.endTurn()
+  state.projectId = "project-b"
+
+  session.recordDecisions([], [change], "project-a")
+  assert.equal(session.getRejectionLog().length, 1, "in-memory rejection log still updates")
+  const saves = calls.filter((c) => c[0] === "saveRejections")
+  assert.equal(saves.length, 1)
+  assert.equal(saves[0][1], "project-a", "explicit origin wins over current getProjectId() after turn end")
+
+  session.recordDecisions([change], [], "project-a")
+  assert.equal(session.getRejectionLog().length, 0, "applied decisions still clear in-memory rejections")
+  assert.equal(calls.filter((c) => c[0] === "saveRejections").at(-1)[1], "project-a")
+
+  // Omitting the third argument keeps the legacy resolveTurnProject() fallback.
+  session.recordDecisions([], [change])
+  assert.equal(calls.filter((c) => c[0] === "saveRejections").at(-1)[1], "project-b")
+})
+
+test("recordDecisions with explicit falsy origin stays memory-only even when current project is truthy", () => {
+  for (const emptyOrigin of [null, ""]) {
+    const { session, state, calls } = makeHarness({ projectId: emptyOrigin })
+    const change = { kind: "text", pageId: "page-1", boxId: "box-1", field: "text", value: "v" }
+    session.beginTurn(emptyOrigin)
+    session.endTurn()
+    state.projectId = "project-dest"
+
+    session.recordDecisions([], [change], emptyOrigin)
+    assert.equal(session.getRejectionLog().length, 1, "rejection still recorded in memory")
+    assert.deepEqual(calls.filter((c) => c[0] === "saveRejections"), [], `no storage write for falsy origin ${JSON.stringify(emptyOrigin)}`)
+  }
+})
+
 test("conversationId persists across save/load, changes on clear, and is restored from archive metadata", (t) => {
   const previousStorage = globalThis.localStorage
   const data = new Map()
