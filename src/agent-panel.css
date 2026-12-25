@@ -1524,6 +1524,83 @@
 #chat-panel .chat-review-conflict { display: block; color: var(--ap-warning); }
 #chat-panel .chat-review-conflict[hidden] { display: none; }
 
+/* ---- F-7 overflow marker + persistent review strip (Phase 2 dock slice 1) -------------------- */
+
+#chat-panel .agent-review-overflow {
+  justify-self: start;
+  padding: 0 5px;
+  border: 1px solid var(--ap-border);
+  border-radius: var(--ap-r-sm);
+  background: transparent;
+  color: var(--ap-muted);
+  font-size: var(--ap-fs-small);
+  white-space: nowrap;
+}
+
+#chat-panel .agent-review-overflow[data-state="overflow"] {
+  border-color: var(--ap-warning);
+  color: var(--ap-warning);
+}
+
+#chat-panel .agent-review-overflow[data-state="fit"] {
+  border-color: var(--ap-success);
+  color: var(--ap-success);
+}
+
+#chat-panel .agent-review-overflow[hidden] { display: none; }
+
+#chat-panel .agent-review-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 8px 4px;
+  padding: 6px 10px;
+  border: 1px solid var(--ap-border);
+  border-radius: var(--ap-r-md);
+  background: var(--ap-surface);
+}
+
+#chat-panel .agent-review-strip[hidden] { display: none; }
+
+#chat-panel .agent-review-strip-summary {
+  color: var(--ap-text);
+  font-size: var(--ap-fs);
+  font-weight: 600;
+}
+
+#chat-panel .agent-review-strip-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+#chat-panel .agent-review-strip-note {
+  color: var(--ap-muted);
+  font-size: var(--ap-fs-small);
+}
+
+#chat-panel .agent-review-strip-note[data-state="overflow"] { color: var(--ap-warning); }
+
+#chat-panel .agent-review-strip .button {
+  height: 24px;
+  min-height: 24px;
+  margin-left: auto;
+  padding: 0 8px;
+  border: 1px solid var(--ap-border-strong);
+  border-radius: var(--ap-r-sm);
+  background: transparent;
+  color: var(--ap-text);
+  font-size: var(--ap-fs);
+  font-weight: 400;
+  box-shadow: none;
+}
+
+#chat-panel .agent-review-strip .button:hover:not(:disabled) {
+  background: var(--ap-hover);
+}
+
 /* ---- Header overflow menu -------------------------------------------------------------------- */
 
 #chat-panel .agent-more-menu {

@@ -50,9 +50,13 @@ import {
   reviewAffordanceDecision,
   reviewBadgeDecision,
   reviewCardStateDecision,
+  reviewStripDecision,
+  rowOverflowDecision,
   selectedOpenChanges,
+  stagedBoxAfterOpenChanges,
   undoBatchRefusal,
 } from "../agent-review-ui.js"
+import { textOverflows } from "../canvas.js"
 import { pageLayers } from "../layers.js"
 import { PROVIDER_BRIDGE_CODES, providerCredentialsInMain } from "../provider-bridge.js"
 import { providerLabel, resolveProvider } from "../provider-registry.js"
@@ -114,6 +118,17 @@ function element(tag, className, text) {
   if (className) node.className = className
   if (text !== undefined) node.textContent = text
   return node
+}
+
+// Canvas 2d probe for the F-7 overflow marker. Headless/test DOMs have no 2d context —
+// getContext is missing or returns null — so measurement is unavailable there and the review row
+// must show the honest "not checked" marker instead of a fabricated fit result.
+function reviewMeasureContext() {
+  try {
+    return document.createElement("canvas").getContext?.("2d") ?? null
+  } catch {
+    return null
+  }
 }
 
 export function setupChat({
@@ -1482,12 +1497,129 @@ export function setupChat({
     return button
   }
 
+  // --- Persistent review strip (Phase 2 dock slice 1) -------------------------------------------
+  // A compact summary wired at the chat-log/composer boundary that appears only while review work
+  // is open. "View changes" expands the full card inline in the timeline; the card remains the
+  // expanded detail view. The strip aggregates every live card with open work, counts only open
+  // dialogue-text rows for its overflow note, and never claims a fit that was not measured (F-7).
+  const reviewStrip = element("div", "agent-review-strip")
+  reviewStrip.hidden = true
+  reviewStrip.setAttribute("role", "group")
+  reviewStrip.setAttribute("aria-label", t("agent.review.strip.label"))
+  const reviewStripSummary = element("span", "agent-review-strip-summary")
+  const reviewStripNotes = element("span", "agent-review-strip-notes")
+  const reviewStripView = element("button", "button", t("agent.review.strip.view"))
+  reviewStripView.type = "button"
+  reviewStrip.append(reviewStripSummary, reviewStripNotes, reviewStripView)
+  panel.insertBefore(reviewStrip, form)
+
+  // Live review cards, oldest first. A project switch rebuilds the message log and detaches old
+  // cards; evaluation prunes anything no longer inside the log so the strip never points at a
+  // card that is off screen.
+  const reviewStripEntries = []
+
+  // Containment check that survives headless fake DOMs: some test harnesses implement neither
+  // contains() nor parentNode links, and a card that cannot be proven inside the log is pruned.
+  function cardInLog(card) {
+    if (typeof messagesEl.contains === "function") return messagesEl.contains(card)
+    for (let cursor = card; cursor; cursor = cursor.parentNode) if (cursor === messagesEl) return true
+    return false
+  }
+
+  function evaluateReviewStrip() {
+    for (let index = reviewStripEntries.length - 1; index >= 0; index--) {
+      if (!cardInLog(reviewStripEntries[index].card)) reviewStripEntries.splice(index, 1)
+    }
+    const open = reviewStripEntries.filter((entry) => entry.openCount() > 0)
+    if (!open.length) {
+      reviewStrip.hidden = true
+      return
+    }
+    const summary = { pending: 0, accepted: 0 }
+    let overflowing = 0
+    let unknown = 0
+    for (const entry of open) {
+      const counts = entry.review.summary()
+      summary.pending += counts.pending
+      summary.accepted += counts.accepted
+      overflowing += entry.overflowing
+      unknown += entry.unknown
+    }
+    const decision = reviewStripDecision(summary, { overflowing, unknown })
+    reviewStripSummary.textContent = t(decision.summaryKey, decision.summaryParams)
+    reviewStripNotes.replaceChildren(...decision.notes.map((note) => {
+      const span = element("span", "agent-review-strip-note", t(note.key, note.params))
+      span.dataset.state = note.state
+      return span
+    }))
+    reviewStrip.hidden = false
+  }
+
+  reviewStripView.onclick = () => {
+    evaluateReviewStrip()
+    if (reviewStrip.hidden) return
+    let newest = null
+    for (const entry of reviewStripEntries) {
+      if (entry.openCount() === 0) continue
+      entry.expanded = true
+      entry.card.hidden = false
+      newest = entry
+    }
+    newest?.card.scrollIntoView?.({ block: "nearest" })
+  }
+
+  // Real browsers only: when the message log is rebuilt (project switch, session restore) the
+  // detached cards are pruned on the next evaluation. Headless test DOMs have no MutationObserver
+  // and drive evaluation through render/refresh directly.
+  if (typeof globalThis.MutationObserver === "function") {
+    new globalThis.MutationObserver(() => evaluateReviewStrip()).observe(messagesEl, { childList: true })
+  }
+
   // The review surface: changes grouped per page, a word diff for text, per-row accept / reject /
   // show-on-canvas, and bulk actions. Nothing here mutates the project until a button is pressed.
   function renderReviewCard(review, container, { onRetry = null } = {}) {
     const counts = review.summary()
     if (!counts.total) return null
     const card = element("div", "chat-review-card")
+
+    // Registry entry for the persistent strip; refresh() keeps its overflow tallies current.
+    const stripEntry = {
+      review,
+      card,
+      expanded: false,
+      overflowing: 0,
+      unknown: 0,
+      openCount: () => {
+        const summary = review.summary()
+        return summary.pending + summary.accepted
+      },
+    }
+    // A card with open work hides behind the persistent strip until "View changes" expands it; a
+    // resolved card shows inline as the timeline record of what was decided.
+    const applyReviewCardVisibility = () => {
+      card.hidden = stripEntry.openCount() > 0 && !stripEntry.expanded
+    }
+
+    // F-7: one measurement pass probes canvas 2d once and measures every dialogue-text row's
+    // STAGED after-text with it (the live box overlaid with the still-open staged fields). When
+    // measurement is unavailable or the box cannot be resolved, the row shows the honest
+    // "not checked" marker — a fit result is never fabricated.
+    const overflowMeasurePass = () => {
+      const context = reviewMeasureContext()
+      return (change) => {
+        if (!context) return null
+        const page = state.pages?.find((item) => item.id === change.pageId)
+        if (!page) return null
+        try {
+          if (change.kind === "added") return Boolean(textOverflows(page, { ...(change.after ?? {}) }, context))
+          const box = page.boxes?.find((item) => item.id === change.boxId)
+          if (!box) return null
+          return Boolean(textOverflows(page, stagedBoxAfterOpenChanges(review, page, box), context))
+        } catch {
+          return null
+        }
+      }
+    }
 
     const head = element("div", "chat-plan-head")
     const title = element("strong")
@@ -1514,6 +1646,7 @@ export function setupChat({
     // Which rows a bulk action targets — the open rows the user still has ticked (pure decision in
     // src/agent-review-ui.js); the checkbox lookup stays here with the DOM.
     const selectedChanges = (changes) => selectedOpenChanges(changes, (change) => rows.get(change.id)?.checkbox.checked)
+    const measureChange = overflowMeasurePass()
     for (const group of groupChangesByPage(review.changes)) {
       const section = element("section", "agent-review-group")
       const groupHead = element("div", "agent-review-group-head")
@@ -1560,6 +1693,14 @@ export function setupChat({
         main.append(element("span", "chat-review-label", changeLabel))
         const diff = change.queuedDialogue ? null : renderDiff(change)
         if (diff) main.append(diff)
+        // F-7 overflow marker, measured from the staged after-text; dialogue-text rows only.
+        const overflowDecision = rowOverflowDecision(change, measureChange(change))
+        const overflowEl = overflowDecision ? element("span", "agent-review-overflow") : null
+        if (overflowEl) {
+          overflowEl.dataset.state = overflowDecision.state
+          overflowEl.textContent = t(overflowDecision.key, overflowDecision.params)
+          main.append(overflowEl)
+        }
         if (change.blocked) main.append(element("small", "chat-review-note", t("agent.review.blocked")))
         const rowActions = element("div", "agent-review-row-actions")
         const revealBtn = iconButton({ name: "target", label: t("agent.review.reveal"), onClick: () => revealChange(change) })
@@ -1578,7 +1719,7 @@ export function setupChat({
         const conflictNote = element("small", "chat-review-conflict", t("agent.review.conflictNote"))
         conflictNote.hidden = true
         main.append(conflictNote)
-        rows.set(change.id, { row, checkbox, previewBtn, acceptBtn, rejectBtn, conflictNote })
+        rows.set(change.id, { row, checkbox, previewBtn, acceptBtn, rejectBtn, conflictNote, overflowEl })
         list.append(row)
       }
       section.append(groupHead, list)
@@ -1622,8 +1763,12 @@ export function setupChat({
       const badgeDecision = reviewBadgeDecision(next, { undone: card.dataset.state === "undone" })
       badge.textContent = t(badgeDecision.key, badgeDecision.params)
       card.dataset.state = reviewCardStateDecision(next, card.dataset.state)
+      const measureChange = overflowMeasurePass()
+      let overflowing = 0
+      let unknown = 0
       for (const [id, entry] of rows) {
-        const decision = refreshedRowDecision(review.changes.find((item) => item.id === id))
+        const change = review.changes.find((item) => item.id === id)
+        const decision = refreshedRowDecision(change)
         entry.row.dataset.status = decision.status
         entry.conflictNote.hidden = decision.conflictHidden
         entry.checkbox.disabled = decision.checkboxDisabled
@@ -1631,7 +1776,22 @@ export function setupChat({
         if (entry.previewBtn) entry.previewBtn.disabled = decision.actionsDisabled
         entry.acceptBtn.disabled = decision.actionsDisabled
         entry.rejectBtn.disabled = decision.actionsDisabled
+        if (entry.overflowEl) {
+          const overflow = rowOverflowDecision(change, measureChange(change))
+          if (overflow) {
+            entry.overflowEl.hidden = false
+            entry.overflowEl.dataset.state = overflow.state
+            entry.overflowEl.textContent = t(overflow.key, overflow.params)
+          } else {
+            entry.overflowEl.hidden = true
+          }
+          // The strip counts only OPEN dialogue-text rows: decided rows no longer need review.
+          if (decision.open && overflow?.state === "overflow") overflowing++
+          else if (decision.open && overflow?.state === "unknown") unknown++
+        }
       }
+      stripEntry.overflowing = overflowing
+      stripEntry.unknown = unknown
       for (const { previewBtn, selected } of groupPreviews) previewBtn.disabled = !selected().length
       const affordances = reviewAffordanceDecision(next, {
         selectedCount: selectedChanges(review.changes).length,
@@ -1654,6 +1814,8 @@ export function setupChat({
           title.focus()
         }
       }
+      applyReviewCardVisibility()
+      evaluateReviewStrip()
     }
 
     const announceApply = (outcome) => {
@@ -1748,6 +1910,7 @@ export function setupChat({
 
     card.append(head, scopeLine, groupsEl, confirmBar, actions)
     container.append(card)
+    reviewStripEntries.push(stripEntry)
     refresh()
     return { card, settle, acceptIds, needsConfirmation: (ids) => reviewNeedsConfirmation(review.changes.filter((change) => ids.includes(change.id))) }
   }

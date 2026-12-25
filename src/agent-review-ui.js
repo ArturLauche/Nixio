@@ -283,3 +283,66 @@ export function reviewAffordanceDecision(summary, { selectedCount = 0, appliedBa
     undoHidden: appliedBatchCount === 0 || !hasUndoAction,
   }
 }
+
+// --- F-7 overflow marker + persistent review strip (Phase 2 dock slice 1) ------------------------
+
+/**
+ * The box as it would be once the open proposals land: the live box overlaid with every still-open
+ * staged field for the same box. The F-7 marker measures THIS staged box (the staged after-text
+ * plus any staged size/font/geometry), never the current live text. Rejected and applied rows are
+ * left out: a rejected proposal will never land, and an applied one is already part of the live
+ * box. Mirrors applyOne's write rule (`after === undefined` deletes the field).
+ */
+export function stagedBoxAfterOpenChanges(review, page, box) {
+  const staged = { ...box }
+  for (const change of review?.changes ?? []) {
+    if (change?.kind !== "modified" || !change.field) continue
+    if (change.pageId !== page?.id || change.boxId !== box?.id) continue
+    if (change.status !== "pending" && change.status !== "accepted") continue
+    if (change.after === undefined) delete staged[change.field]
+    else staged[change.field] = change.after
+  }
+  return staged
+}
+
+/**
+ * The overflow/fit marker one proposal row shows (F-7). `measure` is the controller's measurement
+ * of the STAGED after-text: true/false when canvas 2d measurement ran, null when it is unavailable
+ * (headless/test DOMs where getContext("2d") is missing) or the box cannot be resolved. Only
+ * dialogue-text proposals (a modified text field or an added box) carry a marker, and a dead
+ * (rejected) proposal shows none; an unmeasurable row shows the honest "not checked" marker — a
+ * fit result is never fabricated.
+ */
+export function rowOverflowDecision(change, measure) {
+  const dialogueText = change?.kind === "added" || (change?.kind === "modified" && change.field === "text")
+  if (!dialogueText || change.status === "rejected") return null
+  if (measure === null || measure === undefined) {
+    return { state: "unknown", key: "agent.review.overflow.unknown", params: {} }
+  }
+  return measure
+    ? { state: "overflow", key: "agent.review.overflow.yes", params: {} }
+    : { state: "fit", key: "agent.review.overflow.no", params: {} }
+}
+
+/**
+ * The persistent review strip's content. Null when the session has no open work — the strip
+ * appears only while review work exists. `overflowing`/`unknown` count the open dialogue-text rows
+ * whose staged after-text still overflows / could not be measured: the strip states the overflow
+ * count when any row overflows and says "not checked" when any row could not be measured, so it
+ * never claims a fit it did not verify. The full card stays the expanded detail view behind the
+ * strip's "View changes" button.
+ */
+export function reviewStripDecision(summary, { overflowing = 0, unknown = 0 } = {}) {
+  const open = (summary?.pending ?? 0) + (summary?.accepted ?? 0)
+  if (!open) return null
+  const notes = []
+  if (overflowing > 0) notes.push({ state: "overflow", key: "agent.review.strip.overflowCount", params: { count: overflowing } })
+  if (unknown > 0) notes.push({ state: "unknown", key: "agent.review.overflow.unknown", params: {} })
+  return {
+    open,
+    summaryKey: "agent.review.strip.summary",
+    summaryParams: { count: open },
+    notes,
+    viewKey: "agent.review.strip.view",
+  }
+}

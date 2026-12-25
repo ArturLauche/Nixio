@@ -14,7 +14,10 @@ import {
   reviewApplyRefusal,
   reviewBadgeDecision,
   reviewCardStateDecision,
+  reviewStripDecision,
+  rowOverflowDecision,
   selectedOpenChanges,
+  stagedBoxAfterOpenChanges,
   undoBatchRefusal,
 } from "../src/agent-review-ui.js"
 import { createReviewSession, reviewActionLabel, reviewConfirmThreshold, reviewNeedsConfirmation } from "../src/agent-review.js"
@@ -485,4 +488,105 @@ test("the review session summary the display decisions read keeps its shape", ()
   session.changes[0].blocked = true
   // Recorded from the pre-extraction engine run.
   assert.deepEqual(session.summary(), { total: 2, pending: 1, accepted: 0, applied: 0, rejected: 1, blocked: 1 })
+})
+
+// --- F-7 overflow marker + persistent review strip (Phase 2 dock slice 1) -------------------------
+
+test("stagedBoxAfterOpenChanges: the staged box overlays only the still-open fields of the same box", () => {
+  const page = { id: "p1" }
+  const box = { id: "b1", text: "live", size: 24, color: "#000", uppercase: true, w: 0.2, h: 0.1 }
+  const review = { changes: [
+    change("c1", { boxId: "b1", field: "text", after: "staged" }),
+    change("c2", { boxId: "b1", field: "size", after: 32, status: "accepted" }),
+    change("c3", { boxId: "b1", field: "color", after: "#fff", status: "rejected" }),
+    change("c4", { boxId: "b1", field: "uppercase", after: false, status: "applied" }),
+    change("c5", { boxId: "other", field: "w", after: 0.9 }),
+    change("c6", { boxId: "b1", pageId: "p2", field: "h", after: 0.9 }),
+    change("c7", { boxId: "b1", kind: "added", field: "rotation", after: 45 }),
+    change("c8", { boxId: "b1", field: "uppercase", after: undefined }),
+    change("c9", { boxId: "b1", field: "", after: "fieldless" }),
+  ] }
+  const staged = stagedBoxAfterOpenChanges(review, page, box)
+  assert.equal(staged.text, "staged", "an open text proposal overlays the live text")
+  assert.equal(staged.size, 32, "an accepted proposal still counts as open")
+  assert.equal(staged.color, "#000", "a rejected proposal never lands in the staged box")
+  assert.equal(staged.w, 0.2, "another box's proposal is left out")
+  assert.equal(staged.h, 0.1, "another page's proposal is left out")
+  assert.equal(staged.rotation, undefined, "a non-modified change is left out")
+  assert.equal(staged[""], undefined, "a modified change with no field names nothing to overlay")
+  assert.equal(staged.uppercase, undefined, "an open proposal with undefined after deletes the field, like applyOne")
+  assert.equal(staged.id, "b1", "the live box fields ride along")
+  assert.notEqual(staged, box, "the live box itself is never mutated")
+
+  // Missing review/page/box resolve to the plain live box instead of throwing.
+  assert.deepEqual(stagedBoxAfterOpenChanges(null, page, box), box)
+  assert.deepEqual(stagedBoxAfterOpenChanges(review, null, box), box)
+  assert.deepEqual(stagedBoxAfterOpenChanges({ changes: null }, page, box), box)
+})
+
+test("rowOverflowDecision: dialogue-text rows show fit/overflow/not-checked; other rows and dead proposals show nothing", () => {
+  // Non-dialogue-text rows never carry a marker, measurable or not.
+  assert.equal(rowOverflowDecision(change("c1", { field: "size" }), true), null)
+  assert.equal(rowOverflowDecision(change("c1", { kind: "removed", field: "" }), true), null)
+  assert.equal(rowOverflowDecision(change("c1", { kind: "layer" }), null), null)
+  assert.equal(rowOverflowDecision(null, true), null)
+  assert.equal(rowOverflowDecision(undefined, undefined), null)
+
+  // A rejected proposal is dead: no marker, even when measurement ran.
+  assert.equal(rowOverflowDecision(change("c1", { status: "rejected" }), true), null)
+  assert.equal(rowOverflowDecision(change("c1", { status: "rejected" }), null), null)
+
+  // An added box is a dialogue-text proposal too.
+  assert.deepEqual(rowOverflowDecision(change("c1", { kind: "added", field: "" }), null), {
+    state: "unknown", key: "agent.review.overflow.unknown", params: {},
+  })
+
+  // Unmeasurable (headless DOM, unresolvable box) shows the honest not-checked marker.
+  assert.deepEqual(rowOverflowDecision(change("c1"), null), {
+    state: "unknown", key: "agent.review.overflow.unknown", params: {},
+  })
+  assert.deepEqual(rowOverflowDecision(change("c1"), undefined), {
+    state: "unknown", key: "agent.review.overflow.unknown", params: {},
+  })
+
+  // Measured rows report the real result; applied rows keep the marker (staged == live then).
+  assert.deepEqual(rowOverflowDecision(change("c1"), true), {
+    state: "overflow", key: "agent.review.overflow.yes", params: {},
+  })
+  assert.deepEqual(rowOverflowDecision(change("c1"), false), {
+    state: "fit", key: "agent.review.overflow.no", params: {},
+  })
+  assert.deepEqual(rowOverflowDecision(change("c1", { status: "applied" }), false), {
+    state: "fit", key: "agent.review.overflow.no", params: {},
+  })
+})
+
+test("reviewStripDecision: null without open work; otherwise the open count plus honest overflow notes", () => {
+  // No open work (or no summary at all) means no strip.
+  assert.equal(reviewStripDecision(summary({ pending: 0, accepted: 0 })), null)
+  assert.equal(reviewStripDecision(summary({ applied: 2, rejected: 1 })), null)
+  assert.equal(reviewStripDecision(null), null)
+  assert.equal(reviewStripDecision(undefined), null)
+
+  // Open work with everything measured and fitting: the plain summary, no notes.
+  assert.deepEqual(reviewStripDecision(summary({ pending: 3 })), {
+    open: 3,
+    summaryKey: "agent.review.strip.summary",
+    summaryParams: { count: 3 },
+    notes: [],
+    viewKey: "agent.review.strip.view",
+  })
+  assert.equal(reviewStripDecision(summary({ accepted: 2 })).open, 2, "accepted rows are open work too")
+
+  // Overflowing rows are stated; unmeasurable rows are admitted as not checked; both can co-occur.
+  assert.deepEqual(reviewStripDecision(summary({ pending: 3 }), { overflowing: 1 }).notes, [
+    { state: "overflow", key: "agent.review.strip.overflowCount", params: { count: 1 } },
+  ])
+  assert.deepEqual(reviewStripDecision(summary({ pending: 3 }), { unknown: 2 }).notes, [
+    { state: "unknown", key: "agent.review.overflow.unknown", params: {} },
+  ])
+  assert.deepEqual(
+    reviewStripDecision(summary({ pending: 3 }), { overflowing: 1, unknown: 1 }).notes.map((note) => note.state),
+    ["overflow", "unknown"],
+  )
 })

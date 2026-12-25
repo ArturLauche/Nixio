@@ -412,7 +412,7 @@ test("page-12 fixture selects b1..b3 and renders page + count scope (not frame i
   assert.match(requestUrl, new RegExp(MODEL_ID.replace(".", "\\.")), "model travels on the provider request URL")
 })
 
-test("shorten proposals stage 3 text-only rows on b1..b3 with no live writes, checkpoints, or overflow info", async (t) => {
+test("shorten proposals stage 3 text-only rows on b1..b3 with no live writes or checkpoints, plus honest overflow markers", async (t) => {
   const harness = await createHarness(t)
   const beforePages = snapshotPages(harness.pages)
   const image12 = harness.p12().image
@@ -468,19 +468,23 @@ test("shorten proposals stage 3 text-only rows on b1..b3 with no live writes, ch
     [translate("vi", "agent.review.cat.text"), translate("vi", "agent.review.cat.text"), translate("vi", "agent.review.cat.text")],
   )
 
-  // Overflow today: read tools (inspect_layout / list_boxes) measure overflow via canvas 2d context,
-  // but the review card never calls textOverflows/autoFitBox on staged after-text and renders no
-  // overflow/fit element. Pin that absence explicitly.
-  // DELIBERATE CHANGE (see docs/agent-contracts.md §10): current review rows show only text
-  // old/new diff with no overflow measurement or "Not checked" state (even in headless runs where
-  // canvas measurement is unavailable); target proposal rows include overflow per bubble.
+  // F-7 overflow marker (DELIBERATE CHANGE per docs/agent-contracts.md §10, flipped in Phase 2
+  // dock slice 1): each dialogue-text proposal row now carries an overflow/fit indicator computed
+  // from the STAGED after-text via textOverflows — previously rows showed only the old/new diff
+  // with no measurement at all. This fake DOM has no canvas 2d context (getContext is missing),
+  // so measurement is unavailable and every marker must show the honest "Not checked" state
+  // rather than a fabricated fit result. The pin asserts scalar properties only: a failing
+  // deepEqual on fake-DOM nodes hangs the runner inspecting cyclic parentNode graphs.
   for (const row of rows) {
     assert.deepEqual(row.children.map((node) => node.className), ["chat-review-check", "agent-review-main", "agent-review-row-actions"])
   }
-  const overflowNodes = findAll(card, (node) =>
-    /overflow|fit-badge|overflow-badge/i.test(String(node.className || ""))
-    || /tràn chữ|tràn khung|overflow|Not checked/i.test(textOf(node)))
-  assert.deepEqual(overflowNodes, [], "review card shows neither overflow measurements nor a Not-checked marker")
+  const markers = findAll(card, (node) => node.className === "agent-review-overflow")
+  assert.equal(markers.length, 3, "each dialogue-text proposal row carries exactly one overflow marker")
+  for (const marker of markers) {
+    assert.equal(marker.hidden, false)
+    assert.equal(marker.dataset.state, "unknown", "headless DOM cannot measure canvas text: honest not-checked state")
+    assert.equal(marker.textContent, translate("vi", "agent.review.overflow.unknown"))
+  }
 })
 
 test("keep two drop one applies exactly two boxes in one checkpoint and one undo restores exactly those two", async (t) => {
@@ -574,4 +578,41 @@ test("switching selectedPage() to p13 before applying does not retarget the batc
   assert.equal(harness.checkpoints.length, 1)
   assert.equal(harness.checkpoints[0].meta.label, "Chấp nhận 3 thay đổi từ Trợ lý AI")
   assert.deepEqual(harness.reviewRows().map((row) => row.dataset.status), ["applied", "applied", "applied"])
+})
+
+test("persistent review strip summarizes open work at the composer boundary and View changes expands the card", async (t) => {
+  const harness = await createHarness(t)
+  installShortenProvider(harness)
+  harness.submit(SHORTEN_PROMPT)
+  await waitForReviewCard(harness, 3)
+
+  const panel = harness.byId("chat-panel")
+  const strip = byClass(panel, "agent-review-strip")[0]
+  assert.ok(strip, "the persistent strip is wired at the chat-log/composer boundary")
+  assert.equal(strip.hidden, false, "the strip appears while review work is open")
+
+  // The full card hides behind the strip until the reader asks for the detail view.
+  const card = harness.reviewCard()
+  assert.equal(card.hidden, true, "a card with open work is collapsed behind the strip")
+
+  // Headless DOM: canvas measurement is unavailable, so the strip says "not checked" instead of
+  // claiming an overflow count it did not measure (F-7 honesty).
+  const summary = byClass(strip, "agent-review-strip-summary")[0]
+  assert.equal(summary.textContent, translate("vi", "agent.review.strip.summary", { count: 3 }))
+  const notes = byClass(strip, "agent-review-strip-note")
+  assert.equal(notes.length, 1)
+  assert.equal(notes[0].dataset.state, "unknown")
+  assert.equal(notes[0].textContent, translate("vi", "agent.review.overflow.unknown"))
+
+  // "View changes" expands the full card inline in the timeline.
+  const viewBtn = findAll(strip, (node) => node.tagName === "BUTTON")[0]
+  assert.equal(viewBtn.textContent, translate("vi", "agent.review.strip.view"))
+  viewBtn.click()
+  assert.equal(card.hidden, false, "View changes expands the full card")
+
+  // Resolving every row hides the strip; the resolved card shows inline as the timeline record.
+  byButtonLabel(card, "Từ chối tất cả")[0].click()
+  assert.deepEqual(harness.reviewRows().map((row) => row.dataset.status), ["rejected", "rejected", "rejected"])
+  assert.equal(strip.hidden, true, "the strip appears only while review work exists")
+  assert.equal(card.hidden, false, "a resolved card shows inline as the record of what was decided")
 })
