@@ -12,7 +12,6 @@ import {
   mentionAvailable,
   removeMentionQuery,
   resolveMentionScope,
-  stripContextBlock,
   uniqueMentions,
 } from "../agent-mentions.js"
 import {
@@ -39,6 +38,7 @@ import { setupToolManager } from "./tool-manager.js"
 import { createAgentSession } from "../agent-session.js"
 import { createAgentTurn } from "../agent-turn.js"
 import { agentModes, agentModeOptions, createAgentComposer } from "../agent-composer.js"
+import { createStreamPreview, createTailFollower, nextHistoryIndex, planEditResend, planPersistedSession, planRestoredTodos } from "../agent-transcript.js"
 import { pageLayers } from "../layers.js"
 import { PROVIDER_BRIDGE_CODES, providerCredentialsInMain } from "../provider-bridge.js"
 import { providerLabel, resolveProvider } from "../provider-registry.js"
@@ -593,36 +593,33 @@ export function setupChat({
   // Nixio #91: a long answer used to drag the transcript back to the end on every delta, so reading
   // earlier messages during a turn was impossible. The tail is followed only while the reader is
   // still at the bottom, and the jump control advertises what arrived while they read further up.
-  const bottomSlackPx = 40
-  let followingTail = true
+  // The follow/jump decisions and the followingTail state live in the pure transcript module; the
+  // controller injects the scroll metrics and the two DOM writes.
+  const transcriptScroll = createTailFollower({
+    getMetrics: () => ({
+      scrollHeight: messagesEl.scrollHeight,
+      scrollTop: messagesEl.scrollTop,
+      clientHeight: messagesEl.clientHeight,
+    }),
+    scrollToBottom: () => { messagesEl.scrollTop = messagesEl.scrollHeight },
+    setJumpHidden: (hidden) => { if (jumpBtn) jumpBtn.hidden = hidden },
+  })
 
-  function atTail() {
-    return messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight <= bottomSlackPx
-  }
-
-  function syncJumpControl() {
-    if (jumpBtn) jumpBtn.hidden = followingTail
-  }
-
+  // Thin wiring: call sites across the controller keep their old names.
   // An explicit jump: the newest output was asked for, so the tail is pinned again.
   function scrollToBottom() {
-    messagesEl.scrollTop = messagesEl.scrollHeight
-    followingTail = true
-    syncJumpControl()
+    transcriptScroll.jumpToLatest()
   }
 
   // Streamed output never moves a reader who scrolled away from the tail.
   function followTail() {
-    if (followingTail) messagesEl.scrollTop = messagesEl.scrollHeight
+    transcriptScroll.followTail()
   }
 
   // A jump reports a scroll as well, so the flag is recomputed from the real distance instead of
   // being assumed.
   messagesEl.addEventListener("scroll", () => {
-    const tail = atTail()
-    if (tail === followingTail) return
-    followingTail = tail
-    syncJumpControl()
+    transcriptScroll.syncFromScroll()
   })
 
   if (jumpBtn) {
@@ -631,7 +628,7 @@ export function setupChat({
       input.focus()
     }
   }
-  syncJumpControl()
+  transcriptScroll.syncJumpControl()
 
   function appendMessage(node) {
     messagesEl.append(node)
@@ -2074,11 +2071,14 @@ export function setupChat({
   // Todos restored with a project have no turn to live in, so they get a standalone block.
   let restoredTodosView = null
   function renderRestoredTodos(todos) {
-    restoredTodosView?.root.remove()
-    restoredTodosView = null
-    if (!Array.isArray(todos) || !todos.length) return
+    const plan = planRestoredTodos(todos)
+    if (plan.replace) {
+      restoredTodosView?.root.remove()
+      restoredTodosView = null
+    }
+    if (!plan.todos) return
     restoredTodosView = createTimelineView(messagesEl, composer.getMode())
-    restoredTodosView.apply({ type: "todos", todos })
+    restoredTodosView.apply({ type: "todos", todos: plan.todos })
     restoredTodosView.finish({ status: "completed" })
     if (emptyEl) emptyEl.hidden = true
   }
@@ -2169,13 +2169,13 @@ export function setupChat({
       reportBusy()
       return
     }
-    const trimmed = String(initialText ?? "").trim()
-    if (!trimmed) return
     // Clear conversation semantics: editing turn N truncates history at N and sends the revised prompt.
-    session.setHistory(session.getHistory().slice(0, Math.max(0, historyIndex)))
+    const plan = planEditResend(session.getHistory(), historyIndex, initialText)
+    if (plan.status !== "ok") return
+    session.setHistory(plan.history)
     session.saveTurnSession({ history: session.getHistory(), todos: tools.getTodos?.() ?? [] })
     renderPersistedSession()
-    sendPrompt(trimmed)
+    sendPrompt(plan.text)
   }
 
   function renderUserMessage(text, kinds = [], historyIndex = -1) {
@@ -2278,24 +2278,22 @@ export function setupChat({
   }
 
   function renderPersistedSession() {
-    renderWelcome()
-    const history = session.getHistory()
-    if (!history.length) return
-    history.forEach((msg, index) => {
-      if (msg.role === "user" && !msg.compacted) {
-        const { text, kinds } = stripContextBlock(msg.text)
-        renderUserMessage(text, kinds, index)
-        return
+    const plan = planPersistedSession(session.getHistory())
+    if (plan.replace) renderWelcome()
+    for (const entry of plan.entries) {
+      if (entry.kind === "user") {
+        renderUserMessage(entry.text, entry.kinds, entry.historyIndex)
+        continue
       }
-      if (msg.role === "assistant" && !msg.compacted) {
-        renderAssistantBubble(msg.text, messagesEl)
-        return
+      if (entry.kind === "assistant") {
+        renderAssistantBubble(entry.text, messagesEl)
+        continue
       }
-      const bubble = element("div", `chat-msg ${msg.compacted ? "system" : msg.role}`)
-      appendSafeTextWithLinks(bubble, msg.text)
+      const bubble = element("div", `chat-msg ${entry.roleClass}`)
+      appendSafeTextWithLinks(bubble, entry.text)
       appendMessage(bubble)
-    })
-    scrollToBottom()
+    }
+    if (plan.pinTail) scrollToBottom()
   }
 
   function syncProjectSession() {
@@ -2706,7 +2704,7 @@ export function setupChat({
     let settled = { ok: false, cancelled: false }
     // The turn keeps writing to the project it starts in, whatever the user opens meanwhile.
     const turnProjectId = turns.beginTurn()
-    const userHistoryIndex = session.getHistory().length
+    const userHistoryIndex = nextHistoryIndex(session.getHistory())
 
     renderUserMessage(promptText, kinds, userHistoryIndex)
 
@@ -2722,12 +2720,41 @@ export function setupChat({
     activeTimeline = timeline
     scrollToBottom()
 
+    // The streaming preview state (accumulated text/thought, the pending frame handle and the
+    // flush/drop decisions) lives in the pure transcript module; the controller only creates and
+    // updates the DOM elements from the render models it emits.
     let streamBubble = null
-    let streamText = ""
     let streamThoughtEl = null
     let streamThoughtPre = null
-    let streamThought = ""
-    let streamRaf = 0
+    const stream = createStreamPreview({
+      onFlush({ thought, text }) {
+        if (thought !== null) {
+          if (!streamThoughtEl) {
+            streamThoughtEl = element("details", "chat-thought")
+            streamThoughtEl.append(element("summary", "", t("agent.thought.streaming")))
+            streamThoughtPre = element("pre")
+            streamThoughtEl.append(streamThoughtPre)
+            turnEl.append(streamThoughtEl)
+          }
+          streamThoughtPre.textContent = thought
+        }
+        if (text !== null) {
+          if (!streamBubble) {
+            streamBubble = element("div", "chat-msg assistant streaming")
+            turnEl.append(streamBubble)
+          }
+          streamBubble.textContent = text
+        }
+        followTail()
+      },
+      onClear() {
+        streamBubble?.remove()
+        streamBubble = null
+        streamThoughtEl?.remove()
+        streamThoughtEl = null
+        streamThoughtPre = null
+      },
+    })
     // One transcript per turn. It lives outside the try so a stopped or failed turn still lands in
     // the replay panel with the steps that did run.
     const recorder = createTurnRecorder()
@@ -2736,58 +2763,6 @@ export function setupChat({
       const originProjectId = session.resolveTurnProject()
       if (record && originProjectId) replay?.save(record, originProjectId)
       return record
-    }
-
-    const flushStreamPreview = () => {
-      streamRaf = 0
-      if (streamThought) {
-        if (!streamThoughtEl) {
-          streamThoughtEl = element("details", "chat-thought")
-          streamThoughtEl.append(element("summary", "", t("agent.thought.streaming")))
-          streamThoughtPre = element("pre")
-          streamThoughtEl.append(streamThoughtPre)
-          turnEl.append(streamThoughtEl)
-        }
-        streamThoughtPre.textContent = streamThought
-      }
-      if (streamText) {
-        const visible = streamText
-          .replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, "")
-          .replace(/<tool_call>[\s\S]*?(?:<\/tool_call>|$)/gi, "")
-          .trim()
-        if (visible) {
-          if (!streamBubble) {
-            streamBubble = element("div", "chat-msg assistant streaming")
-            turnEl.append(streamBubble)
-          }
-          streamBubble.textContent = visible
-        }
-      }
-      followTail()
-    }
-
-    const scheduleStreamPreview = () => {
-      // Coalesce bursty SSE deltas to one DOM write per animation frame on real browsers;
-      // fall back to synchronous updates in headless Node tests where rAF is absent.
-      if (typeof globalThis.requestAnimationFrame === "function") {
-        if (!streamRaf) streamRaf = globalThis.requestAnimationFrame(flushStreamPreview)
-      } else {
-        flushStreamPreview()
-      }
-    }
-
-    const clearStreamPreview = () => {
-      if (streamRaf && typeof globalThis.cancelAnimationFrame === "function") {
-        globalThis.cancelAnimationFrame(streamRaf)
-      }
-      streamRaf = 0
-      streamBubble?.remove()
-      streamBubble = null
-      streamText = ""
-      streamThoughtEl?.remove()
-      streamThoughtEl = null
-      streamThoughtPre = null
-      streamThought = ""
     }
 
     // Declared outside the try: a turn that is stopped or fails still owes the reader the changes
@@ -2831,12 +2806,10 @@ export function setupChat({
         onEvent(event) {
           timeline.apply(event)
           if (event.type === "step") {
-            clearStreamPreview()
+            stream.clear()
             setStatus(t("agent.status.step", { step: event.step, max: event.maxSteps }))
           } else if (event.type === "delta") {
-            if (event.thought) streamThought += event.thought
-            if (event.text) streamText += event.text
-            if (event.thought || event.text) scheduleStreamPreview()
+            stream.handleDelta(event)
           } else if (event.type === "usage") {
             updateContextMeter(event.budget)
           } else if (event.type === "budget") {
@@ -2848,7 +2821,7 @@ export function setupChat({
               key: "usage-budget-stop",
             })
           } else if (event.type === "retry") {
-            clearStreamPreview()
+            stream.clear()
             setStatus(t("agent.notice.retry", { attempt: event.attempt, max: event.maxRetries, seconds: Math.round(event.delayMs / 100) / 10 }))
           } else if (event.type === "guard") {
             setStatus(t("agent.notice.guard", { tool: toolLabel(event.toolName), count: event.count }))
@@ -2859,7 +2832,7 @@ export function setupChat({
           } else if (event.type === "pruned") {
             setStatus(t("agent.notice.pruned", { chars: event.charsSaved }))
           } else if (event.type === "tool_start") {
-            clearStreamPreview()
+            stream.clear()
             const target = state.projectId === turnProjectId ? toolTarget(event.args) : null
             setTarget(turnTargetEl, target ?? turnTarget)
             setStatus(t("agent.status.tool", { tool: toolLabel(event.name) }))
@@ -2870,7 +2843,7 @@ export function setupChat({
         },
       })
 
-      clearStreamPreview()
+      stream.clear()
       session.setHistory(result.updatedHistory)
       session.saveTurnSession({ history: session.getHistory(), todos: result.todos })
       persistRecord()
@@ -2952,7 +2925,7 @@ export function setupChat({
       }
       settled = { ok: true, cancelled: false }
     } catch (error) {
-      clearStreamPreview()
+      stream.clear()
       const stopped = turns.isAborted()
       timeline.finish({ status: stopped ? "cancelled" : "failed" })
       const errEl = element("div", "chat-msg error", stopped ? t("agent.turn.stopped") : t("agent.turn.error", { error: providerFailureText(error) }))
