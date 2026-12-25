@@ -19,13 +19,11 @@ import {
   applyAcceptedChanges,
   buildReviewPreview,
   changeCategory,
-  clearRejections,
   clonePagesForDraft,
   createReviewSession,
   describeChange,
   explainNoChanges,
   groupChangesByPage,
-  recordRejections,
   rejectChanges,
   reviewActionLabel,
   reviewNeedsConfirmation,
@@ -38,16 +36,7 @@ import { createTurnRecorder } from "../agent-replay.js"
 import { BUILTIN_SKILLS, getSkill, loadSkillPrefs, resolveSkillPrompt, saveSkillPrefs } from "../agent-skills.js"
 import { createAgentTools } from "../agent-tools.js"
 import { setupToolManager } from "./tool-manager.js"
-import {
-  archiveProjectConversation,
-  clearProjectChatSession,
-  listProjectConversations,
-  loadProjectChatSession,
-  loadProjectRejections,
-  saveProjectChatSession,
-  saveProjectRejections,
-  takeProjectConversation,
-} from "../chat-storage.js"
+import { createAgentSession } from "../agent-session.js"
 import { pageLayers } from "../layers.js"
 import { selectedUnavailableModel } from "../model-config.js"
 import { PROVIDER_BRIDGE_CODES, providerCredentialsInMain } from "../provider-bridge.js"
@@ -245,7 +234,10 @@ export function setupChat({
   const clearBtn = byId("chat-clear")
   const chipButtons = [...panel.querySelectorAll("[data-chat-prompt]")]
 
-  let chatHistory = []
+  const session = createAgentSession({
+    getProjectId: () => state.projectId,
+    isTurnActive: () => Boolean(activeController),
+  })
   let activeController = null
   let activeTurnEl = null
   let activeTimeline = null
@@ -254,9 +246,6 @@ export function setupChat({
   let attachedKinds = []
   // The implicit current-page chip stays dismissed only for the page it was dismissed on.
   let dismissedPageId = null
-  // Changes the user refused in this project. Staged proposals are checked against it so an
-  // identical change is flagged instead of being applied again behind their back.
-  let rejectionLog = []
 
   // Trusted mode still records every change; it only skips the wait for a click.
   const reviewEveryChange = () => (reviewInput ? Boolean(reviewInput.checked) : true)
@@ -1479,16 +1468,6 @@ export function setupChat({
     forgetAiApply(latest.batch)
     return { ok: true, count: latest.count }
   }
-  // The project a running turn started in. A turn outlives a project switch, so its transcript has
-  // to keep landing in the project it began in instead of the one the user just opened.
-  let turnProjectId = null
-  // Set when the editor opened another project while a turn was still running.
-  let sessionSyncPending = false
-  const turnProject = () => turnProjectId ?? state.projectId
-  const saveTurnSession = (fields) => {
-    const id = turnProject()
-    if (id) saveProjectChatSession(id, fields)
-  }
   // One AI turn is one named action: every tool edit inside the turn lands on the same entry, so
   // the timeline shows the turn instead of one anonymous row per tool call.
   const AI_TURN_META = { label: "Chỉnh sửa từ Trợ lý AI", kind: "ai" }
@@ -1520,10 +1499,7 @@ export function setupChat({
   // ---- Change review -------------------------------------------------------------------------
 
   function rememberDecisions(applied, rejected) {
-    const projectId = turnProject()
-    if (rejected.length) rejectionLog = recordRejections(rejectionLog, rejected)
-    if (applied.length) rejectionLog = clearRejections(rejectionLog, applied)
-    if ((applied.length || rejected.length) && projectId) saveProjectRejections(projectId, rejectionLog)
+    session.recordDecisions(applied, rejected)
   }
 
   // Applies the changes the user picked as ONE named history action, and remembers what was
@@ -2209,7 +2185,7 @@ export function setupChat({
     onTodosChange: (todos) => {
       if (activeTimeline) activeTimeline.apply({ type: "todos", todos })
       else renderRestoredTodos(todos)
-      saveTurnSession({ history: chatHistory, todos })
+      session.saveTurnSession({ history: session.getHistory(), todos })
     },
     onPlanSubmit: (plan) => renderPlanCard(plan, activeTurnEl),
     onAskUser: promptInteractiveQuestion,
@@ -2278,8 +2254,8 @@ export function setupChat({
     const trimmed = String(initialText ?? "").trim()
     if (!trimmed) return
     // Clear conversation semantics: editing turn N truncates history at N and sends the revised prompt.
-    chatHistory = chatHistory.slice(0, Math.max(0, historyIndex))
-    saveTurnSession({ history: chatHistory, todos: tools.getTodos?.() ?? [] })
+    session.setHistory(session.getHistory().slice(0, Math.max(0, historyIndex)))
+    session.saveTurnSession({ history: session.getHistory(), todos: tools.getTodos?.() ?? [] })
     renderPersistedSession()
     sendPrompt(trimmed)
   }
@@ -2385,8 +2361,9 @@ export function setupChat({
 
   function renderPersistedSession() {
     renderWelcome()
-    if (!chatHistory.length) return
-    chatHistory.forEach((msg, index) => {
+    const history = session.getHistory()
+    if (!history.length) return
+    history.forEach((msg, index) => {
       if (msg.role === "user" && !msg.compacted) {
         const { text, kinds } = stripContextBlock(msg.text)
         renderUserMessage(text, kinds, index)
@@ -2404,26 +2381,19 @@ export function setupChat({
   }
 
   function syncProjectSession() {
-    if (activeController) {
-      // The turn that is running belongs to the project the user just left and keeps writing
-      // there. Adopting the new transcript now would show one project's chat under another's name
-      // and feed it into the next prompt, so the switch waits for the turn to flush.
-      sessionSyncPending = true
-      // The rows above belong to the project the turn started in. Saying so beats leaving this
-      // project's header over another project's conversation until the turn flushes.
+    const saved = session.loadSession()
+    if (!saved) {
+      // The turn keeps writing to its origin project until it flushes; say so above its rows.
       renderSystemNotice(t("agent.session.switchPending"))
       return
     }
-    sessionSyncPending = false
-    const saved = loadProjectChatSession(state.projectId)
-    chatHistory = saved.history
-    rejectionLog = loadProjectRejections(state.projectId)
     renderPersistedSession()
     tools.setTodos?.(saved.todos)
     replay?.refresh()
     closeHistoryMenu()
     renderAttachments()
-    setStatus(chatHistory.length ? t("agent.session.restored", { count: chatHistory.length }) : "")
+    const count = session.getHistory().length
+    setStatus(count ? t("agent.session.restored", { count }) : "")
   }
 
   syncProjectSession()
@@ -2533,22 +2503,18 @@ export function setupChat({
       reportBusy()
       return
     }
-    const projectId = state.projectId
-    const restored = takeProjectConversation(projectId, id)
+    const restored = session.restoreConversation(id)
     closeHistoryMenu()
     if (!restored) return
-    if (chatHistory.length) archiveProjectConversation(projectId, chatHistory)
-    chatHistory = restored
     tools.resetTurnState?.()
-    saveProjectChatSession(projectId, { history: chatHistory, todos: [] })
     renderPersistedSession()
-    setStatus(t("agent.history.restored", { count: chatHistory.length }))
+    setStatus(t("agent.history.restored", { count: restored.length }))
     input.focus()
   }
 
   function openHistoryMenu() {
     if (!historyMenu) return
-    const list = listProjectConversations(state.projectId)
+    const list = session.listConversations()
     const items = []
     if (!list.length) {
       items.push(element("p", "agent-history-empty", t("agent.history.empty")))
@@ -2606,10 +2572,8 @@ export function setupChat({
       return
     }
     // "New conversation" keeps the old one in the history menu instead of discarding it.
-    if (state.projectId && chatHistory.length) archiveProjectConversation(state.projectId, chatHistory)
-    chatHistory = []
+    session.clearSession()
     tools.resetTurnState?.()
-    if (state.projectId) clearProjectChatSession(state.projectId)
     attachedKinds = []
     setStatus("")
     renderWelcome()
@@ -2626,13 +2590,13 @@ export function setupChat({
     const compactProjectId = state.projectId
     if (!useLlm) {
       try {
-        const res = compactChatHistory(chatHistory, { force: true })
+        const res = compactChatHistory(session.getHistory(), { force: true })
         if (!res.compacted) {
           setStatus(t("agent.compact.short"))
           return
         }
-        chatHistory = res.history
-        if (compactProjectId) saveProjectChatSession(compactProjectId, { history: chatHistory, todos: tools.getTodos?.() ?? [] })
+        session.setHistory(res.history)
+        session.saveSession(compactProjectId, { history: res.history, todos: tools.getTodos?.() ?? [] })
         renderPersistedSession()
         setStatus(t("agent.compact.done", { count: res.foldedMessages, chars: res.charsSaved }))
         notify?.({
@@ -2652,7 +2616,7 @@ export function setupChat({
     setStatus(t("agent.compact.aiRunning"))
     try {
       const res = await summarizeHistoryWithLlm({
-        history: chatHistory,
+        history: session.getHistory(),
         settings: readAgentSettings(),
         signal: activeController.signal,
         accounting,
@@ -2666,8 +2630,8 @@ export function setupChat({
         setStatus(t("agent.compact.short"))
         return
       }
-      chatHistory = res.history
-      if (compactProjectId) saveProjectChatSession(compactProjectId, { history: chatHistory, todos: tools.getTodos?.() ?? [] })
+      session.setHistory(res.history)
+      session.saveSession(compactProjectId, { history: res.history, todos: tools.getTodos?.() ?? [] })
       renderPersistedSession()
       setStatus(t("agent.compact.aiDone", { count: res.foldedMessages, chars: res.charsSaved }))
       notify?.({
@@ -2687,7 +2651,7 @@ export function setupChat({
       // A project switch during AI compaction defers exactly like one during a turn. The summary
       // was saved under the project it started in, so the panel must now adopt the open project's
       // transcript instead of keeping the old one for the next prompt.
-      if (sessionSyncPending || (startedIn && startedIn !== state.projectId)) syncProjectSession()
+      if (session.consumeSyncPending() || (startedIn && startedIn !== state.projectId)) syncProjectSession()
     }
   }
 
@@ -2822,8 +2786,8 @@ export function setupChat({
   } = {}) {
     let settled = { ok: false, cancelled: false }
     // The turn keeps writing to the project it starts in, whatever the user opens meanwhile.
-    turnProjectId = state.projectId
-    const userHistoryIndex = chatHistory.length
+    const turnProjectId = session.beginTurn()
+    const userHistoryIndex = session.getHistory().length
 
     renderUserMessage(promptText, kinds, userHistoryIndex)
 
@@ -2850,7 +2814,7 @@ export function setupChat({
     const recorder = createTurnRecorder()
     const persistRecord = () => {
       const record = recorder.snapshot()
-      if (record) replay?.save(record, turnProject())
+      if (record) replay?.save(record, session.resolveTurnProject())
       return record
     }
 
@@ -2917,14 +2881,14 @@ export function setupChat({
       commitLiveForm?.()
       turnBeforeSnapshot = editorSnapshot?.() ?? null
       turnCheckpointRecorded = false
-      tools.beginReview?.(review, { rejections: rejectionLog, scope })
+      tools.beginReview?.(review, { rejections: session.getRejectionLog(), scope })
       activeController = new AbortController()
       syncBusyControls()
       setStatus(planMode ? t("agent.status.planning") : t("agent.status.thinking"))
       onTurnStart?.()
 
       const result = await runAgentTurn({
-        history: chatHistory,
+        history: session.getHistory(),
         userMessage: message,
         settings: readAgentSettings(),
         tools,
@@ -2992,8 +2956,8 @@ export function setupChat({
       })
 
       clearStreamPreview()
-      chatHistory = result.updatedHistory
-      saveTurnSession({ history: chatHistory, todos: result.todos })
+      session.setHistory(result.updatedHistory)
+      session.saveTurnSession({ history: session.getHistory(), todos: result.todos })
       persistRecord()
       timeline.finish({ status: resultStatus(result), elapsedMs: result.elapsedMs })
       if (result.contextBudget) updateContextMeter(result.contextBudget)
@@ -3111,8 +3075,7 @@ export function setupChat({
       setTarget(turnTargetEl, turnTarget)
       turnBeforeSnapshot = null
       turnCheckpointRecorded = false
-      const startedIn = turnProjectId
-      turnProjectId = null
+      const startedIn = session.endTurn()
       tools.endReview?.()
       activeController = null
       activeTurnEl = null
@@ -3121,7 +3084,7 @@ export function setupChat({
       // The user may have opened another project mid-turn. This turn's transcript is already saved
       // under the project it started in, so the panel can pick up the one they are looking at now
       // instead of handing it the previous project's history on the next prompt.
-      if (sessionSyncPending || (startedIn && startedIn !== state.projectId)) syncProjectSession()
+      if (session.consumeSyncPending() || (startedIn && startedIn !== state.projectId)) syncProjectSession()
       followTail()
       if (!panel.hidden && panelHasFocus()) input.focus()
       onTurnEnd?.(settled)
@@ -3202,7 +3165,7 @@ export function setupChat({
     // The empty state is the only chat copy on screen before a project has a transcript; redraw it
     // on a locale switch so a fresh session does not keep the previous language's introduction.
     refreshWelcome: () => {
-      if (!chatHistory.length) renderWelcome()
+      if (!session.getHistory().length) renderWelcome()
       refreshContext()
       renderSkillOptions(skillSelect?.value || "default")
       setMode(mode, { persist: false })

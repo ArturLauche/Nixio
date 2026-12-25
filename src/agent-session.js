@@ -1,0 +1,161 @@
+import {
+  archiveProjectConversation,
+  clearProjectChatSession,
+  listProjectConversations,
+  loadProjectChatSession,
+  loadProjectRejections,
+  saveProjectChatSession,
+  saveProjectRejections,
+  takeProjectConversation,
+} from "./chat-storage.js"
+import { clearRejections, recordRejections } from "./agent-review.js"
+
+const defaultStorage = {
+  archiveProjectConversation,
+  clearProjectChatSession,
+  listProjectConversations,
+  loadProjectChatSession,
+  loadProjectRejections,
+  saveProjectChatSession,
+  saveProjectRejections,
+  takeProjectConversation,
+}
+
+/**
+ * Pure session store for the agent panel: owns the open transcript, rejection memory, deferred-sync
+ * flag and the project a running turn belongs to. DOM rendering, status strings and menu visibility
+ * stay in the controller so switching or flushing sessions can be reasoned about without a DOM.
+ */
+export function createAgentSession({
+  getProjectId = () => null,
+  isTurnActive = () => false,
+  storage,
+} = {}) {
+  const store = { ...defaultStorage, ...storage }
+  let history = []
+  let rejectionLog = []
+  let syncPending = false
+  let turnProjectId = null
+
+  // Nullish (not falsy) fallback: a null turnProjectId still falls through to the current project.
+  // That is pinned current behavior (F-1 in SWARM_STATE.md); changing it belongs to slice P1-7.
+  const resolveTurnProject = () => turnProjectId ?? getProjectId()
+
+  function getHistory() {
+    return history
+  }
+
+  function setHistory(next) {
+    history = next
+  }
+
+  function getRejectionLog() {
+    return rejectionLog
+  }
+
+  function setRejectionLog(next) {
+    rejectionLog = next
+  }
+
+  function getTurnProjectId() {
+    return turnProjectId
+  }
+
+  function beginTurn(projectId = getProjectId()) {
+    turnProjectId = projectId
+    return turnProjectId
+  }
+
+  function endTurn() {
+    const startedIn = turnProjectId
+    turnProjectId = null
+    return startedIn
+  }
+
+  function markSyncPending() {
+    syncPending = true
+  }
+
+  function consumeSyncPending() {
+    const pending = syncPending
+    syncPending = false
+    return pending
+  }
+
+  function saveSession(projectId, fields) {
+    if (projectId) return store.saveProjectChatSession(projectId, fields)
+    return false
+  }
+
+  function saveTurnSession(fields) {
+    return saveSession(resolveTurnProject(), fields)
+  }
+
+  // Returns null while a turn is active: adopting another project's transcript mid-turn would mix
+  // histories on screen, so the switch is marked pending and applied after the turn flushes.
+  function loadSession(projectId = getProjectId()) {
+    if (isTurnActive()) {
+      markSyncPending()
+      return null
+    }
+    syncPending = false
+    const saved = store.loadProjectChatSession(projectId)
+    history = saved.history
+    rejectionLog = store.loadProjectRejections(projectId)
+    return saved
+  }
+
+  function archiveCurrent(projectId = getProjectId()) {
+    if (projectId && history.length) return store.archiveProjectConversation(projectId, history)
+    return null
+  }
+
+  function listConversations(projectId = getProjectId()) {
+    return store.listProjectConversations(projectId)
+  }
+
+  // Take before archiving: removing the target from the archive first keeps its entry id and slot
+  // stable when the current transcript is appended to the archive afterwards.
+  function restoreConversation(id, projectId = getProjectId()) {
+    const restored = store.takeProjectConversation(projectId, id)
+    if (!restored) return null
+    if (history.length) store.archiveProjectConversation(projectId, history)
+    history = restored
+    store.saveProjectChatSession(projectId, { history, todos: [] })
+    return restored
+  }
+
+  function clearSession(projectId = getProjectId()) {
+    if (projectId && history.length) store.archiveProjectConversation(projectId, history)
+    history = []
+    if (projectId) store.clearProjectChatSession(projectId)
+  }
+
+  function recordDecisions(applied = [], rejected = []) {
+    const projectId = resolveTurnProject()
+    if (rejected.length) rejectionLog = recordRejections(rejectionLog, rejected)
+    if (applied.length) rejectionLog = clearRejections(rejectionLog, applied)
+    if ((applied.length || rejected.length) && projectId) store.saveProjectRejections(projectId, rejectionLog)
+  }
+
+  return Object.freeze({
+    getHistory,
+    setHistory,
+    getRejectionLog,
+    setRejectionLog,
+    getTurnProjectId,
+    beginTurn,
+    endTurn,
+    resolveTurnProject,
+    markSyncPending,
+    consumeSyncPending,
+    loadSession,
+    saveSession,
+    saveTurnSession,
+    archiveCurrent,
+    restoreConversation,
+    clearSession,
+    listConversations,
+    recordDecisions,
+  })
+}

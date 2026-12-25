@@ -1,0 +1,265 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { createAgentSession } from "../src/agent-session.js"
+
+function makeHarness(options = {}) {
+  const projectId = "projectId" in options ? options.projectId : "project-a"
+  const { active = false, storage = {} } = options
+  const calls = []
+  const state = { projectId, active }
+  const fakes = {
+    loadProjectChatSession: (id) => {
+      calls.push(["loadSession", id])
+      return { history: [{ role: "user", text: `saved:${id}` }], todos: [{ content: "todo", status: "pending" }] }
+    },
+    saveProjectChatSession: (id, fields) => {
+      calls.push(["saveSession", id, fields])
+      return true
+    },
+    clearProjectChatSession: (id) => {
+      calls.push(["clearSession", id])
+    },
+    archiveProjectConversation: (id, history) => {
+      calls.push(["archive", id, history])
+      return "archived-1"
+    },
+    listProjectConversations: (id) => {
+      calls.push(["listConversations", id])
+      return [{ id: "conv-1", title: "Old", count: 1, updatedAt: 10 }]
+    },
+    takeProjectConversation: (id, conversationId) => {
+      calls.push(["take", id, conversationId])
+      return null
+    },
+    loadProjectRejections: (id) => {
+      calls.push(["loadRejections", id])
+      return [{ key: `k-${id}`, value: "v" }]
+    },
+    saveProjectRejections: (id, entries) => {
+      calls.push(["saveRejections", id, entries])
+      return true
+    },
+    ...storage,
+  }
+  const session = createAgentSession({
+    getProjectId: () => state.projectId,
+    isTurnActive: () => state.active,
+    storage: fakes,
+  })
+  return { session, state, calls }
+}
+
+test("loadSession defers while a turn is active, marks sync pending and leaves state and storage untouched", () => {
+  const { session, state, calls } = makeHarness({ active: true })
+  const current = [{ role: "user", text: "in-flight" }]
+  const rejections = [{ key: "keep", value: "me" }]
+  session.setHistory(current)
+  session.setRejectionLog(rejections)
+
+  assert.equal(session.loadSession("project-b"), null)
+  assert.equal(session.getHistory(), current)
+  assert.equal(session.getRejectionLog(), rejections)
+  assert.deepEqual(calls, [], "deferred sync reads nothing from storage")
+  assert.equal(session.consumeSyncPending(), true)
+  assert.equal(session.consumeSyncPending(), false)
+
+  state.active = false
+  const saved = session.loadSession("project-b")
+  assert.equal(session.consumeSyncPending(), false, "idle sync also clears a pending flag")
+  assert.equal(saved.todos[0].content, "todo")
+  assert.deepEqual(session.getHistory(), [{ role: "user", text: "saved:project-b" }])
+  assert.deepEqual(session.getRejectionLog(), [{ key: "k-project-b", value: "v" }])
+  assert.deepEqual(calls.map((c) => c[0]), ["loadSession", "loadRejections"])
+  assert.equal(calls[0][1], "project-b")
+})
+
+test("loadSession defaults to getProjectId() and markSyncPending flags a deferred switch", () => {
+  const { session, state, calls } = makeHarness({ projectId: "project-c" })
+  session.markSyncPending()
+  assert.equal(session.consumeSyncPending(), true)
+  assert.equal(session.consumeSyncPending(), false)
+
+  session.markSyncPending()
+  session.loadSession()
+  assert.equal(session.consumeSyncPending(), false)
+  assert.deepEqual(calls[0], ["loadSession", "project-c"])
+
+  // A falsy projectId is passed through to storage (chat-storage itself returns empty for falsy ids).
+  state.projectId = null
+  session.loadSession()
+  assert.equal(calls.at(-2)[1], null)
+})
+
+test("turn origin resolution pins turnProjectId across project switches and endTurn restores fallback", () => {
+  const { session, state } = makeHarness({ projectId: "origin" })
+  assert.equal(session.getTurnProjectId(), null)
+  assert.equal(session.resolveTurnProject(), "origin")
+
+  assert.equal(session.beginTurn(), "origin")
+  state.projectId = "destination"
+  assert.equal(session.getTurnProjectId(), "origin")
+  assert.equal(session.resolveTurnProject(), "origin")
+
+  assert.equal(session.endTurn(), "origin")
+  assert.equal(session.getTurnProjectId(), null)
+  assert.equal(session.resolveTurnProject(), "destination")
+})
+
+test("saveTurnSession guards falsy resolved projectId before calling storage", () => {
+  for (const emptyId of [null, "", undefined]) {
+    const { session, calls } = makeHarness({ projectId: emptyId })
+    session.saveTurnSession({ history: [{ role: "user", text: "hi" }], todos: [] })
+    assert.deepEqual(calls, [], `no write for projectId ${String(emptyId)}`)
+  }
+})
+
+test("saveTurnSession writes to explicit project via saveSession and to turn origin while active", () => {
+  const { session, state, calls } = makeHarness({ projectId: "origin" })
+  session.beginTurn()
+  assert.equal(session.saveSession("explicit", { history: [], todos: [] }), true)
+  assert.equal(session.saveSession(null, { history: [], todos: [] }), false)
+
+  state.projectId = "destination"
+  session.saveTurnSession({ history: [{ role: "user", text: "still origin" }], todos: [] })
+  const saves = calls.filter((c) => c[0] === "saveSession")
+  assert.deepEqual(saves.map((c) => c[1]), ["explicit", "origin"])
+})
+
+test("F-1 null turnProjectId fallthrough writes into a destination project after a mid-turn switch", () => {
+  const { session, state, calls } = makeHarness({ projectId: null })
+  session.beginTurn() // turnProjectId becomes null (unsaved project)
+  state.projectId = "project-dest"
+  session.saveTurnSession({ history: [{ role: "user", text: "from unsaved" }], todos: [] })
+  const saves = calls.filter((c) => c[0] === "saveSession")
+  assert.equal(saves.length, 1)
+  assert.equal(saves[0][1], "project-dest")
+})
+
+test("restoreConversation takes target before archiving current, then overwrites active session with empty todos", () => {
+  const restored = [{ role: "user", text: "restored turn" }]
+  const { session, calls } = makeHarness({
+    storage: { takeProjectConversation: (id, conversationId) => {
+      calls.push(["take", id, conversationId])
+      return restored
+    } },
+  })
+  const current = [{ role: "user", text: "current turn" }]
+  session.setHistory(current)
+
+  assert.equal(session.restoreConversation("conv-target"), restored)
+  assert.equal(session.getHistory(), restored)
+  assert.deepEqual(calls.map((c) => c[0]), ["take", "archive", "saveSession"])
+  assert.deepEqual(calls[0], ["take", "project-a", "conv-target"])
+  assert.equal(calls[1][2], current, "archives the previous in-memory transcript")
+  assert.deepEqual(calls[2], ["saveSession", "project-a", { history: restored, todos: [] }])
+})
+
+test("restoreConversation leaves history and storage untouched beyond take when target is missing, and skips archiving empty history", () => {
+  const { session, calls } = makeHarness()
+  const current = [{ role: "assistant", text: "still here" }]
+  session.setHistory(current)
+  assert.equal(session.restoreConversation("missing"), null)
+  assert.equal(session.getHistory(), current)
+  assert.deepEqual(calls, [["take", "project-a", "missing"]])
+
+  session.setHistory([])
+  const restored = [{ role: "user", text: "into empty" }]
+  let tookCount = 0
+  const second = makeHarness({
+    storage: { takeProjectConversation: () => { tookCount += 1; return restored } },
+  })
+  second.session.setHistory([])
+  assert.equal(second.session.restoreConversation("conv-empty-target"), restored)
+  assert.equal(tookCount, 1)
+  assert.deepEqual(second.calls.map((c) => c[0]), ["saveSession"])
+})
+
+test("restoreConversation calls take first even when projectId is falsy and storage refuses to take", () => {
+  const { session, calls } = makeHarness({ projectId: null })
+  session.setHistory([{ role: "user", text: "unsaved" }])
+  assert.equal(session.restoreConversation("any"), null)
+  assert.deepEqual(calls, [["take", null, "any"]])
+})
+
+test("clearSession archives only non-empty history under a truthy projectId and clears session storage last", () => {
+  const { session, calls } = makeHarness()
+  session.setHistory([{ role: "user", text: "bye" }])
+  session.clearSession()
+  assert.deepEqual(session.getHistory(), [])
+  assert.deepEqual(calls.map((c) => c[0]), ["archive", "clearSession"])
+
+  const empty = makeHarness()
+  empty.session.clearSession()
+  assert.deepEqual(empty.calls.map((c) => c[0]), ["clearSession"], "nothing to archive, but active session key still cleared")
+
+  for (const falsyId of [null, ""]) {
+    const unsaved = makeHarness({ projectId: falsyId })
+    unsaved.session.setHistory([{ role: "user", text: "memory only" }])
+    unsaved.session.clearSession()
+    assert.deepEqual(unsaved.session.getHistory(), [])
+    assert.deepEqual(unsaved.calls, [], "unsaved project neither archives nor calls clear storage")
+  }
+})
+
+test("listConversations and archiveCurrent delegate using current projectId defaults", () => {
+  const { session, state, calls } = makeHarness({ projectId: "p-list" })
+  assert.equal(session.listConversations()[0].id, "conv-1")
+  assert.deepEqual(calls[0], ["listConversations", "p-list"])
+
+  assert.equal(session.archiveCurrent(), null, "empty history is not archived")
+  session.setHistory([{ role: "user", text: "keep" }])
+  state.projectId = null
+  assert.equal(session.archiveCurrent(), null, "falsy projectId is not archived by archiveCurrent")
+  state.projectId = "p-list"
+  assert.equal(session.archiveCurrent(), "archived-1")
+  assert.equal(calls.at(-1)[1], "p-list")
+})
+
+test("recordDecisions updates rejection memory and persists only for non-empty decisions with truthy projectId", () => {
+  const { session, calls } = makeHarness({ projectId: "p-rej" })
+  const change = { kind: "text", pageId: "page-1", boxId: "box-1", field: "text", value: "short text" }
+
+  session.recordDecisions([], [change])
+  assert.equal(session.getRejectionLog().length, 1)
+  assert.equal(calls.at(-1)[0], "saveRejections")
+  assert.equal(calls.at(-1)[1], "p-rej")
+
+  session.recordDecisions([], [])
+  assert.equal(calls.filter((c) => c[0] === "saveRejections").length, 1, "no-op decisions are not persisted")
+
+  session.recordDecisions([change], [])
+  assert.equal(session.getRejectionLog().length, 0, "applied change clears its rejection")
+
+  const unsaved = makeHarness({ projectId: null })
+  unsaved.session.recordDecisions([], [change])
+  assert.equal(unsaved.session.getRejectionLog().length, 1)
+  assert.deepEqual(unsaved.calls, [], "rejections stay in memory only without a projectId")
+})
+
+test("store round-trips against real chat-storage persistence when no storage overrides are injected", (t) => {
+  const previousStorage = globalThis.localStorage
+  const data = new Map()
+  globalThis.localStorage = {
+    getItem: (key) => (data.has(key) ? data.get(key) : null),
+    setItem: (key, value) => data.set(key, String(value)),
+    removeItem: (key) => data.delete(key),
+  }
+  t.after(() => {
+    if (previousStorage === undefined) delete globalThis.localStorage
+    else globalThis.localStorage = previousStorage
+  })
+
+  const state = { projectId: "real-project" }
+  const session = createAgentSession({ getProjectId: () => state.projectId })
+  session.setHistory([{ role: "user", text: "Xin chào" }, { role: "assistant", text: "Chào bạn" }])
+  assert.equal(session.saveTurnSession({ history: session.getHistory(), todos: [] }), true)
+
+  session.clearSession()
+  assert.deepEqual(session.getHistory(), [])
+  assert.equal(session.listConversations().length, 1)
+  const archivedId = session.listConversations()[0].id
+
+  assert.deepEqual(session.restoreConversation(archivedId).map((m) => m.text), ["Xin chào", "Chào bạn"])
+  assert.deepEqual(session.listConversations(), [])
+  assert.equal(session.loadSession("real-project").history.length, 2)
+})
