@@ -106,7 +106,7 @@ Finish line: page-12 three-frame scenario works end-to-end with simulated provid
 | P1-2 | Phase 1: turn-coordination extraction from chat.js (new pure src/agent-turn.js + thin wiring; setupChat signature, session-store API, runIdentity shape, event contract unchanged; ALL existing tests byte-identical) | writer-p1-2 | **mistral-5-0-flash/max (FALLBACK rung 2 writer** — attempt 1 on kimi-k3.2-flash FAILED 12:04Z on 429 quota, zero commits, external failure) | MERGED 1e75c6f | swarm/p1-2-turn-coordination | GREEN (orchestrator gate on merged result: 1839/1792/0/47, build 582ms, eval 35/35, coverage 83.27% total / chat.js 75.37% / agent-turn.js 100% / agent-session.js 100%, diff-check ✓) |
 | P1-3 | Phase 1: composer/picker state extraction from chat.js (new pure module + thin wiring; localStorage keys byte-compatible; setupChat/session-store/agent-turn APIs, runIdentity shape, event contract unchanged; ALL existing tests byte-identical) | writer-p1-3 | **mistral-5-0-flash/max (FALLBACK rung 2 writer** — Kimi quota down until 16:20:43 CET) | MERGED a34c215 | swarm/p1-3-composer-picker | GREEN (orchestrator gate on merged result: 1858/1811/0/47, build 684ms, eval 35/35, coverage 83.44% total / chat.js 75.91% / agent-composer.js 100%, diff-check ✓); budget overage 881 vs 600 cap accepted as recorded deviation (§4) |
 | P1-4 | Phase 1: transcript/streaming state extraction from chat.js (new pure module + thin wiring; event contract §3 + cancellation §7 + F-3/F-4 pin behavior preserved exactly; APIs unchanged; ALL existing tests byte-identical) | writer-p1-4 | **mistral-5-0-flash/max (FALLBACK rung 2 writer** — Kimi quota down until 16:20:43 CET) | MERGED 877560f | swarm/p1-4-transcript-streaming | GREEN (orchestrator gate on merged result: 1871/1824/0/47, build 776ms, eval 35/35, coverage 83.41% total / chat.js 75.69% / agent-transcript.js 100%, diff-check ✓); budget overage 795 vs 600 cap accepted as recorded deviation (§4) |
-| P1-5 | Phase 1: change-review UI extraction from chat.js (new pure module + thin wiring; review contract §8 + F-9 refusal + F-7/F-10 behavior preserved exactly; APIs unchanged; ALL existing tests byte-identical incl. CH-3 fixture; LAST Phase 1 slice) | writer-p1-5 | mistral-5-0-flash/max (fallback rung 2) | DISPATCHED 2026-12-25T13:05Z, taskId `…delegate-task:p1-5-review-ui-r1`, from head 507f9c4; delegate result verified provider/model/options, no pending approvals | swarm/p1-5-review-ui (writer to create) | pending handoff |
+| P1-5 | Phase 1: change-review UI extraction from chat.js (new pure module + thin wiring; review contract §8 + F-9 refusal + F-7/F-10 behavior preserved exactly; APIs unchanged; ALL existing tests byte-identical incl. CH-3 fixture; LAST Phase 1 slice) | writer-p1-5 | **mistral-5-0-flash/max (FALLBACK rung 2 writer** — Kimi quota down until 16:20:43 CET) | MERGED 1311ffc | swarm/p1-5-review-ui | GREEN (orchestrator gate on merged result: 1899/1852/0/47, build 606ms, eval 35/35, coverage 83.39% total / chat.js 75.54% / agent-review-ui.js 100% lines, diff-check ✓, CH-3+F-9 pins 17/17 explicit rerun ✓); source-changed 500 within cap (§4 convention); history-labels scan gap accepted + named for Phase 3 (§3 row 12) |
 | P1-7 | F-1+F-2 run-identity & unsaved-project safety fix (contract §2 update + pin-test updates in same slice; brief 03.B pre-authorizes; Artur approved 2026-12-25) | writer-p1-7 | kimi-k3.2-flash/max | MERGED ba97d17 (F-1 aa3e99b + F-2 ba97d17) | swarm/p1-7-identity | GREEN (orchestrator gate on merged result: 1826/1779/0/47, build 552ms, eval 35/35, coverage 83.33% total / chat.js 75.62% / agent-session.js 100% / chat-storage.js 96.70%, diff-check ✓) |
 | P1-7b | F-9 fix: post-turn review decisions must write rejections to the review session's pinned origin project, never the current project (implements frozen §2 invariant; found by P1-7 writer, reproduced) | writer-p1-7b | kimi-k3.2-flash/max | MERGED 3e89177 | swarm/p1-7b-review-origin | GREEN (orchestrator gate on merged result: 1832/1785/0/47, build 677ms, eval 35/35, coverage 83.28% total / chat.js 75.39% / agent-session.js 100%, diff-check ✓) |
 
@@ -125,6 +125,37 @@ Finish line: page-12 three-frame scenario works end-to-end with simulated provid
 | 9 | swarm/p1-2-turn-coordination | 1e75c6f (rebased from c8b6b6c onto 75805f5, conflict-free) | P1-2 Written by FALLBACK writer mistral-5-0-flash/max (rung 2; Kimi attempt died on 429 with zero commits). Turn-coordination extraction: new pure src/agent-turn.js (+123, createAgentTurn: isActive/acquire/release/stop/isAborted/mintRunId/captureIdentity/beginTurn/endTurn — owns the active-run lock, runIdentity capture, exactly-once settlement incl. shouldFlush decision, session-store pairing); chat.js 33+/36− (3186→3183, wiring 1:1 — ownership centralization, not line-count win; zero activeController refs remain); new test/agent-turn.test.js (+231, 7 tests, module 100% line coverage); ALL existing test files byte-identical; setupChat signature/runIdentity shape/event contract/session-store API unchanged; contracts untouched | Orchestrator gate on MERGED result: npm test 1839/1792/0/47 ✓ (+7 new), build ✓ 582ms, eval 35/35 ✓, coverage ✓ 83.27% total (chat.js 75.37%, agent-turn.js 100%, agent-session.js 100%; floor 25%), diff-check ✓. Diff review: endReview ordering change verified unobservable (endReview = pure in-memory tools-state cleanup, no session/lock/syncPending reads — checked src/agent-tools.js:951-958); consumeSyncPending called exactly once, same flush condition. RESIDUAL RISK named for Phase 3 verifier: runTurn's turns.acquire() has no null-check (runCompact has one); old code silently overwrote activeController, new code would throw on the unreachable double-acquire edge (guarded by synchronous-slice argument + passing characterisation tests) | ff to 1e75c6f |
 | 10 | swarm/p1-3-composer-picker | a34c215 (rebased from b9375d1 onto 22a319b, conflict-free) | P1-3 Written by FALLBACK writer mistral-5-0-flash/max (rung 2). Composer/picker state extraction: new pure src/agent-composer.js (+285, createAgentComposer: getMode/setMode + agentModes/agentModeOptions moved here and re-exported from chat.js, search config, skill prefs via agent-skills.js, recents/favorites caps 6/12, blockedModel delegating to model-config.js selectedUnavailableModel, resolveComposerEffort, assembleAgentSettings); chat.js +59/−150 (3183→3092, net −91); new test/agent-composer.test.js (+387, 19 tests, module 100% line coverage); localStorage keys byte-compatible (khung-thoai-agent-mode, -search-config, -agent-recent-models, -agent-favorite-models); ALL existing tests byte-identical; no stale `mode` closure readers (7 composer.getMode() sites); contracts doc §5 reference updated by orchestrator post-merge (definition site moved, shape unchanged). Budget overage 881 vs 600 cap — writer stop-and-reported; orchestrator accepted as recorded deviation (§4) | Orchestrator gate on MERGED result: npm test 1858/1811/0/47 ✓ (+19 new), build ✓ 684ms, eval 35/35 ✓, coverage ✓ 83.44% total (chat.js 75.91% up from 75.37%, agent-composer.js 100% lines, agent-turn.js 100%, agent-session.js 100%; floor 25%), diff-check ✓. Diff review: resolveComposerEffort verified final-DOM-state-identical in all cases (supported×effort-set matrix; only redundant-assignment frequency differs); setMode persist-ordering change unobservable in practice (localStorage independent of DOM, renderAttachments stays last, suite green); delegation not duplication (model-config/agent-skills/reasoning-effort reused); no skip/only/todo | ff to a34c215 |
 | 11 | swarm/p1-4-transcript-streaming | 877560f (rebased from a7a8a72 onto 410787d, conflict-free) | P1-4 Written by FALLBACK writer mistral-5-0-flash/max (rung 2). Transcript/streaming extraction: new pure src/agent-transcript.js (+246: createTailFollower — followingTail state, auto-follow vs explicit-jump decisions, TAIL_SLACK_PX=40 pinned; createStreamPreview — accumulated text/thought, rAF handle, one-flush-per-frame scheduling, think/tool_call stripping regexes identical, clear/drop semantics, F-4 preserved with no cancellation check added; planPersistedSession/classifyHistoryEntry/nextHistoryIndex/planEditResend/planRestoredTodos); chat.js +80/−107 (3092→3065, net −27; renderReviewCard untouched — P1-5's region); new test/agent-transcript.test.js (+362, 13 tests, module 100% line coverage); ALL existing tests byte-identical incl. CH-1/CH-2/CH-3 pins (66/66 unmodified); event contract §3 + cancellation §7 unchanged; no localStorage keys touched. Budget overage 795 vs 600 cap (source 433 within cap; overage is mandated test file) — accepted as recorded deviation (§4) | Orchestrator gate on MERGED result: npm test 1871/1824/0/47 ✓ (+13 new), build ✓ 776ms, eval 35/35 ✓, coverage ✓ 83.41% total (chat.js 75.69% — covered lines moved to the 100%-covered module; agent-transcript.js/composer/turn/session all 100% lines; floor 25%), diff-check ✓. Diff review: onFlush ends with followTail (as old flush), onClear mirrors old clearStreamPreview, delta→handleDelta with no cancellation check (F-4 preserved), all clear call sites remapped 1:1, scroll wiring injects raw write (no double-toggle), regexes identical. RESIDUAL RISK named for Phase 3 verifier: falsy frame-handle edge (real rAF never returns 0; CH-2 fakes start at 1) — new code flushes synchronously vs old storing 0 | ff to 877560f |
+| 12 | swarm/p1-5-review-ui | 1311ffc (rebased from 803e1b7 onto 06bfc87, conflict-free) | P1-5 Written by FALLBACK writer mistral-5-0-flash/max (rung 2). LAST Phase 1 slice — change-review UI extraction: new pure src/agent-review-ui.js (+285: createAiApplyLog — remember/forget/undoLatest with NOTHING_TO_UNDO/UNDO_REFUSED, semantics identical to old inline; createAppliedBatchLog; createReviewDecisionFlow — owns F-9 PROJECT_MISMATCH refusal before side effects, busy refusal, one-checkpoint-per-batch, pinned origin; pure helpers planAcceptIds/reviewApplyRefusal/undoBatchRefusal/reviewBadgeDecision/reviewCardStateDecision etc.); chat.js +98/−117 (3065→3046, net −19; prompt*/renderPlanCard untouched); new test/agent-review-ui.test.js (+488, 28 tests, module 100% line coverage); source-changed 500 within cap per §4 convention; ALL existing tests byte-identical; CH-3 fixture + F-9 pins 17/17 unmodified; extra evidence: 13-scenario fake-DOM drive of real setupChat review flow byte-identical before/after | Orchestrator gate on MERGED result: npm test 1899/1852/0/47 ✓ (+28 new), build ✓ 606ms, eval 35/35 ✓, coverage ✓ 83.39% total (chat.js 75.54%; all five extracted modules 100% lines; floor 25%), diff-check ✓, CH-3+F-9 pins explicit rerun 17/17 ✓. Diff review: checkpoint call in module carries label+kind:"ai" identical to old (verified); undoBatchRefusal formalizes the per-card project check the OLD code already had (no behavior change); global undoLatest semantics identical; one wiring line outside nominal region (~2080, undoLastAiApply consumer) verified equivalent. ACCEPTED WITH RECORD: test/history-labels.test.js scans only main.js+controllers/ for bare checkpoint( — the apply-batch call moved to src/ so its scan coverage of that one call site decreased (call itself compliant); named for Phase 3 verifier: extend the scan to src/ | ff to 1311ffc |
+
+## 3e. PHASE 1 GATE — PASSED (at 1311ffc, recorded by thread 2 at 2026-12-25T13:20Z)
+
+Phase 1 (harness split) is complete: P1-1 + P1-6 (thread 1) and P1-7, P1-7b, P1-2, P1-3, P1-4,
+P1-5 (thread 2) all integrated, each through the merge queue with an orchestrator-run gate on the
+merged result. chat.js 3215 → 3046 lines; five pure extracted modules (agent-session.js,
+agent-turn.js, agent-composer.js, agent-transcript.js, agent-review-ui.js), each at 100% line
+coverage; setupChat signature, runIdentity shape, event contract, review contract, mode contract,
+budget contract, cancellation contract all preserved (contracts doc updated only for moved
+definition-site references, §2 rewritten by P1-7 as approved, §5 reference fixed by orchestrator).
+
+Gate evidence on the merged result (orchestrator-run at 1311ffc):
+- npm test: **1899 tests / 1852 pass / 47 pre-existing skips / 0 fail** ✓ (baseline at run start:
+  1782/1735/47/0; +117 tests added by the swarm, all passing)
+- npm run build: exit 0, 606ms ✓ (pre-existing >500 kB agent chunk warning only)
+- npm run eval:agent: **35/35 cases passed**, all fixture gates passed ✓
+- npm run test:coverage: **83.39% total** (floor 25%); chat.js 75.54%; all five extracted modules
+  100% lines ✓
+- npm run test:autosave: all browser checks passed ✓
+- CH-3 page-12 acceptance fixture + F-9 pins explicit rerun: **17/17 pass** ✓ — the core
+  finish-line scenario (select 3 frames → send → 3 staged proposals on correct boxes → reject 1 →
+  apply exactly 2 with one confirmation → exactly 1 checkpoint → one undo restores exactly those
+  2 → page switch does not retarget) remains PINNED GREEN through all twelve merges
+- git diff --check: exit 0 ✓
+- HELD with reasons (verification set §06): npm run test:onboarding — 9 fail, **pre-existing
+  environment failure verified identical at run-start baseline f5ddae8 (0/9, all 'fetch failed':
+  no browser/server in this sandbox)**; npm run test:visual — not runnable (needs Node 24 per
+  test/visual/config.json; environment has Node 22, recorded in Phase 0); npm run test:desktop —
+  not runnable (no Electron environment). No command was skipped silently; each hold has a reason
+  and evidence.
 
 ## 3d. PHASE 1 WAVE 1 — INTEGRATED (at b32841f)
 
@@ -359,15 +390,31 @@ incidents; writer concurrency held at the machine cap of 2 throughout.)
   modules at 100% line coverage. chat.js now 3065 lines (from 3215 at run start, −150). Next:
   P1-5 change-review UI extraction (last Phase 1 slice), then Phase 1 gate + Phase 2 dock slices.
   No blockers; no quota events since 12:04Z; Kimi reset pending 16:20:43 CET; no resource incidents.
+- 2026-12-25T13:20Z (Phase 1 gate): **P1-5 MERGED at 1311ffc and the PHASE 1 GATE PASSED**
+  (§3e). Orchestrator-run on the merged result: npm test 1899/1852/0/47, build 606ms, eval 35/35,
+  coverage 83.39% total with all five extracted modules at 100% lines, test:autosave all pass,
+  CH-3+F-9 pins 17/17 explicit rerun, diff-check ✓. Held with reasons: test:onboarding 9 fail —
+  pre-existing environment failure verified identical at baseline f5ddae8 (0/9 'fetch failed');
+  test:visual (Node 24 needed) and test:desktop (no Electron) not runnable here. P1-5 written by
+  the FALLBACK Mistral writer (rung 2) — recorded for swarm accounting. Integration head 1311ffc
+  (+ state commits). Merge queue empty; no writers running; no slices awaiting integration.
+  Thread-2 integrated total: P1-7, P1-7b, P1-2, P1-3, P1-4, P1-5 — six slices, all gate-green.
+  **Thread 2 hands off at context budget at this phase gate** — see §7 for the exact next step.
 
-## 7. Hand-off seed for the next orchestrator thread (updated by thread 2 at P1-4 merge)
+## 7. Hand-off seed for the next orchestrator thread (THREAD 2 HANDS OFF HERE at the Phase 1 gate, 2026-12-25T13:20Z)
 
-Current head: 877560f + state commits on feat/agent-workspace-refactor-2 (local only — nothing
+**Handoff note (per Muse's standing instruction):** thread 2 ends its turn at context budget at
+the Phase 1 gate. Everything finished is integrated: merge queue empty, no writers running, no
+slices awaiting integration, both local branches synced at the state-commit head. The exact next
+step is item 6 below (Phase 2 dock slice 1). A fresh orchestrator thread seeds from this file.
+
+Current head: 1311ffc + state commits on feat/agent-workspace-refactor-2 (local only — nothing
 pushed, no PR opened, per hard rules; feat/agent-workspace-refactor fast-forwarded in sync at each
-state commit). Thread 2 took over at 2026-12-25T11:45Z (see takeover record at top).
+state commit). Thread 2 took over at 2026-12-25T11:45Z from thread 1 (mcp:63ff1b2d-4c17-40df-88e5-a99dee63be4d).
 Quota status: Kimi circuit-broken until 2026-12-25T15:20:43Z (16:20:43 CET) — writers on
 fallback rung 2 (Mistral 5 Flash Max) until reset, then return to Kimi per Artur's standing
-instruction (see §5).
+instruction (see §5). If the reset has passed when the next thread starts, re-verify the live
+catalog and prefer Kimi K3.2 Flash Max for writers again.
 Next actions in dependency order:
 1. ~~P1-7~~ DONE — MERGED ba97d17, gate GREEN (§3 row 7, §6).
 2. ~~P1-7b~~ DONE — MERGED 3e89177, gate GREEN (§3 row 8, §6). F-9 fixed; F-10 deferred to
@@ -378,25 +425,35 @@ Next actions in dependency order:
    contract §5 doc reference updated.
 5. ~~P1-4~~ DONE — MERGED 877560f, gate GREEN (§3 row 11, §6), fallback Mistral writer.
    Residual risk for Phase 3 verifier: falsy frame-handle edge in createStreamPreview scheduling.
-6. P1-5 (next, LAST Phase 1 slice): change-review UI extraction from chat.js — renderReviewCard
-   (~1505 current numbering) + the change-review region (rememberDecisions/applyReviewChanges/
-   rejectIds/acceptIds and review card rendering) into a new pure module + thin DOM wiring; same
-   constraints (setupChat signature; session-store/agent-turn/agent-composer/agent-transcript
-   APIs unchanged; runIdentity shape; event contract §3 + review contract §8 UNCHANGED; F-9
-   PROJECT_MISMATCH refusal behavior preserved exactly — pin tests unmodified; ALL existing tests
-   byte-identical incl. the CH-3 page-12 acceptance fixture which exercises the review flow
-   end-to-end; new tests only in a new file; contracts doc untouched; source-line cap 600 per
-   §4 convention). After P1-5 merges: Phase 1 GATE (full suite + eval + evidence table), then
-   Phase 2 dock slices per brief §04 (review strip + overflow/"Not checked" = F-7, scope/model
-   visibility = F-8, single progress line, composer final row, container queries; locale files
-   orchestrator-owned — writers hand over strings; F-10 refusal-memory review rides with the
-   review-strip work).
-7. Phase 3: independent verifier thread (fresh mistral-5-0-flash, read-only, reruns checks;
-   named lenses: the two residual risks from P1-2/P1-4 diff review) + Hy 4.1 Flash
-   (opencode/hy4-flash-free, variant=high) frontend/UX review (advisory) + visual/perf
-   measurement. NOT yet done — all verification so far is orchestrator diff review + gate
-   reruns, recorded honestly as such.
-8. Final handover to user with PR description; push/PR only if the user asks separately.
+6. ~~P1-5~~ DONE — MERGED 1311ffc, gate GREEN (§3 row 12, §6), fallback Mistral writer.
+   Named for Phase 3 verifier: extend test/history-labels.test.js scan to src/ (apply-batch
+   checkpoint call moved there; call itself verified label+kind compliant).
+7. **PHASE 1 GATE PASSED (§3e). Next: Phase 2 dock slices per brief §04** — dispatch in this
+   order (medium parallelism allowed once the state contract is frozen — it is; but locale files
+   stay orchestrator-owned and chat.js-adjacent slices stay sequential where they touch the same
+   files):
+   a. **Dock slice 1 — review strip + F-7 overflow marker**: persistent review strip ("N proposals
+      · M still overflowing" + View changes) replacing the full review card in the log; per-proposal
+      overflow/fit display on staged text incl. the still-overflowing part, or an honest
+      "Not checked" marker when no reliable measurement exists (F-7; overflow measurement exists
+      only in read tools inspect_layout/list_boxes via canvas 2d — reuse it, do not fabricate).
+      Own paths will center on src/controllers/chat.js review-card region + src/agent-panel.css +
+      a new pure module if needed; strings handed to the orchestrator for locales/vi.js, en.js,
+      ja.js (orchestrator commits locale changes separately). CH-3 fixture + review pins must keep
+       passing; new behavior gets new tests.
+   b. Dock slice 2 — scope/model visibility (F-8): turn target bar shows which frame ids + model +
+      scope before send.
+   c. Dock slice 3 — single progress line + composer final row (mode/model/effort/Send-Stop),
+      empty-state suggestions ≤3 context-dependent.
+   d. Dock slice 4 — responsive/container queries (300/380/720 breakpoints, overlay <1200px,
+      min 420px canvas), i18n/IME behavior; F-10 refusal-memory review rides with the review-strip
+      work (a).
+8. Phase 3: independent verifier thread (fresh mistral-5-0-flash, read-only, reruns checks;
+   named lenses: the residual risks from P1-2/P1-4 diff review + the history-labels scan extension
+   from P1-5) + Hy 4.1 Flash (opencode/hy4-flash-free, variant=high) frontend/UX review
+   (advisory) + visual/perf measurement. NOT yet done — all verification so far is orchestrator
+   diff review + gate reruns, recorded honestly as such.
+9. Final handover to user with PR description; push/PR only if the user asks separately.
 
 Mechanics that worked (keep): writer briefs with Own/Read-only/Do-not-touch paths + ≤30-line
 handoff + stop condition; worktree isolation per writer; diff review before every merge;
@@ -416,4 +473,5 @@ completions; Muse's standing instruction is not to end the turn while a writer r
 | P1-2 (1e75c6f) — FALLBACK writer (mistral-5-0-flash/max) | Turn coordination scattered as inline closure state in chat.js (activeController lock, runIdentity literal, flush condition, session pairing) → extracted into pure src/agent-turn.js with small owned API (isActive/acquire/release/stop/isAborted/mintRunId/captureIdentity/beginTurn/endTurn), exactly-once settlement, shouldFlush decision centralized; chat.js left with thin 1:1 wiring, zero activeController refs | src/agent-turn.js (new), test/agent-turn.test.js (new, 7 tests), src/controllers/chat.js (turns region + lock references only) | npm test 1839/1792/0/47 ✓ (+7 new) · build ✓ 582ms · eval:agent 35/35 ✓ · coverage 83.27% total, chat.js 75.37%, agent-turn.js 100%, agent-session.js 100% ✓ · diff-check ✓ · all existing test files byte-identical · diff review: endReview reordering verified unobservable; residual risk (unguarded acquire in runTurn, unreachable edge) named for Phase 3 verifier | MERGED, gate GREEN |
 | P1-3 (a34c215) — FALLBACK writer (mistral-5-0-flash/max) | Composer/picker state inline in chat.js (mode persistence, search config, skill prefs, model recents/favorites, effort decisions, blocked-model) → extracted into pure src/agent-composer.js with small owned API; agentModes/agentModeOptions moved + re-exported (import surface preserved); localStorage keys byte-compatible; chat.js net −91 lines with thin wiring; delegation to existing model-config/agent-skills/reasoning-effort modules, not duplication | src/agent-composer.js (new), test/agent-composer.test.js (new, 19 tests), src/controllers/chat.js (composer/picker region only), docs/agent-contracts.md §5 reference (orchestrator glue) | npm test 1858/1811/0/47 ✓ (+19 new) · build ✓ 684ms · eval:agent 35/35 ✓ · coverage 83.44% total, chat.js 75.91%, agent-composer.js 100% lines ✓ · diff-check ✓ · all existing test files byte-identical · diff review: effort logic final-state-identical (case matrix), setMode reordering unobservable, no stale mode readers · budget overage 881/600 accepted as recorded deviation | MERGED, gate GREEN |
 | P1-4 (877560f) — FALLBACK writer (mistral-5-0-flash/max) | Transcript/streaming state inline in chat.js (followingTail flag + scroll decisions, streaming preview accumulation/rAF scheduling, message-list index bookkeeping) → extracted into pure src/agent-transcript.js (createTailFollower, createStreamPreview, plan* functions); F-3/F-4 pin behavior preserved exactly (no cancellation check added); event contract §3 unchanged; chat.js net −27 with thin wiring; renderReviewCard untouched (P1-5 region) | src/agent-transcript.js (new), test/agent-transcript.test.js (new, 13 tests), src/controllers/chat.js (scroll/follow + streaming + message-bookkeeping regions only) | npm test 1871/1824/0/47 ✓ (+13 new) · build ✓ 776ms · eval:agent 35/35 ✓ · coverage 83.41% total, chat.js 75.69%, agent-transcript.js 100% lines ✓ · diff-check ✓ · CH-1/CH-2/CH-3 pins byte-identical (66/66) · diff review: onFlush/followTail + onClear + delta wiring verified equivalent; residual risk (falsy frame-handle edge, unreachable) named for Phase 3 verifier · budget overage 795/600 accepted as recorded deviation | MERGED, gate GREEN |
+| P1-5 (1311ffc) — FALLBACK writer (mistral-5-0-flash/max) | Change-review UI state inline in chat.js (aiApplies bookkeeping, accept/reject/apply decision flow, review card display decisions) → extracted into pure src/agent-review-ui.js (createAiApplyLog, createAppliedBatchLog, createReviewDecisionFlow owning the F-9 refusal + one-checkpoint rule + pinned origin, pure display/decision helpers); review contract §8 unchanged, agent-review.js engine read-only; F-7/F-10 preserved not fixed; chat.js net −19 with thin wiring; prompt*/renderPlanCard untouched | src/agent-review-ui.js (new), test/agent-review-ui.test.js (new, 28 tests), src/controllers/chat.js (change-review region + one wiring line) | npm test 1899/1852/0/47 ✓ (+28 new) · build ✓ 606ms · eval:agent 35/35 ✓ · coverage 83.39% total, chat.js 75.54%, agent-review-ui.js 100% lines ✓ · diff-check ✓ · CH-3+F-9 pins 17/17 explicit rerun ✓ · 13-scenario before/after drive byte-identical · diff review: checkpoint call label+kind verified identical; undo semantics verified unchanged; history-labels scan gap accepted + named for Phase 3 · source 500 within cap | MERGED, gate GREEN — Phase 1 gate PASSED (§3e) |
 | (earlier slices SM-1..P1-6) | see §3 merge queue history rows 1-6 | — | gates recorded per row in §3 | MERGED |
