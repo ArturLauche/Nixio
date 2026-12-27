@@ -1,0 +1,22 @@
+{
+  "id": "req-7",
+  "ok": true,
+  "result": {
+    "summary": {
+      "projectId": "11111111-1111-4111-8111-000000000000",
+      "title": "Offline sample (practice)",
+      "kind": "sample",
+      "pageCount": 2,
+      "currentPage": 0,
+      "generation": 2,
+      "revision": 2,
+      "savedRevision": 0,
+      "recoveryStatus": "idle",
+      "dirty": true,
+      "canUndo": true,
+      "canRedo": false
+    },
+    "changed": true,
+    "undoToken": "undo-1"
+  }
+}

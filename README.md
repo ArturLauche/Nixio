@@ -56,6 +56,22 @@ go build -trimpath -o artifacts/nixio-native ./cmd/nixio
 ./scripts/package-go-native.sh
 ```
 
+## Bản Rust experimental (spike, chưa phải mặc định)
+
+Nhánh này thêm lõi Go headless `cmd/nixio-core` và shell Rust native `desktop-rust/` (egui/eframe 0.38.1, chỉ `glow` + `x11`, không Electron/WebView/Tauri/HTML/CSS/JS/localhost). Đây là **spike thử nghiệm**: Electron `v1.4.4` vẫn ổn định, Go/Gio vẫn là native oracle và fallback. Lõi Go sở hữu tài liệu, render, lưu trữ, workflow, cài đặt, job, provider, agent, updater và worker KTR1; Rust chỉ là GUI và IPC adapter qua stdio.
+
+```sh
+go build -trimpath -o .tools/bin/nixio-core ./cmd/nixio-core
+NIXIO_CORE_BIN="$PWD/.tools/bin/nixio-core" \
+  cargo test --locked --manifest-path desktop-rust/Cargo.toml \
+  -p nixio-protocol -p nixio-core-client -p nixio-platform
+cargo check --locked --manifest-path desktop-rust/Cargo.toml -p nixio-ui
+cargo build --locked --release --manifest-path desktop-rust/Cargo.toml -p nixio-ui
+./desktop-rust/target/release/nixio-desktop --core "$PWD/.tools/bin/nixio-core"
+```
+
+Hợp đồng: [contracts/desktop-v1/README.md](contracts/desktop-v1/README.md). Phạm vi đã kiểm, giới hạn và rollback: [docs/rust-native-migration.md](docs/rust-native-migration.md). Shell chưa có hộp thoại tệp native, kéo/retouch/OCR/QA/AI, i18n, accessibility hay đóng gói; chưa mở cửa sổ thật trên máy này vì thiếu display và thư viện phát triển Wayland/XKB.
+
 ## Tài liệu và giấy phép
 
 - **Tài liệu:** [Bắt đầu](docs/getting-started.md) · [Cài đặt](docs/install.md) · [Trạng thái tính năng](docs/feature-status.md) · [Sổ kiểm chứng Go-native](docs/native-parity-ledger.md) · [Kiến trúc](docs/architecture.md) · [ADR-001](docs/adr/001-go-native-desktop-architecture.md) · [ADR-002](docs/adr/002-multi-agent-orchestrator-permissions.md) · [Agent Runtime](docs/agent-runtime.md) · [Ma trận công cụ AI](docs/agent-tool-matrix.md) · [Nhà cung cấp AI](docs/providers.md) · [Đa ngôn ngữ](docs/i18n.md) · [AGENTS.md](AGENTS.md).
