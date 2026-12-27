@@ -1,4 +1,4 @@
-import { clamp } from "../canvas.js"
+import { clamp, syncCanvasSize } from "../canvas.js"
 import { defaultTranslate } from "../i18n.js"
 import { cleanupRectangle } from "../cleanup.js"
 import { detectImageBubbles } from "../bubble-processing.js"
@@ -156,8 +156,7 @@ export function setupGestures({
 
   function drawInpaintPreview(stroke) {
     const canvas = byId("cleanup-overlay")
-    canvas.width = pageCanvas.width
-    canvas.height = pageCanvas.height
+    syncCanvasSize(canvas, pageCanvas.width, pageCanvas.height)
     const ctx = canvas.getContext("2d")
     ctx.clearRect(0, 0, canvas.width, canvas.height)
     ctx.strokeStyle = "#0284c7"

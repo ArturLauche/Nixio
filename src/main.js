@@ -4,7 +4,7 @@ import { setupComicPage } from "./controllers/comic-page.js"
 import { setupScanGeometry } from "./controllers/scan-geometry.js"
 import { setupPageTone } from "./controllers/page-tone.js"
 import { normalizeEffort } from "./reasoning-effort.js"
-import { autoFitBox, clamp, drawPage, makeBox, resetMeasureContext, scanSourceImage, textOverflows } from "./canvas.js"
+import { autoFitBox, clamp, drawPage, makeBox, resetMeasureContext, scanSourceImage, syncCanvasSize, textOverflows } from "./canvas.js"
 import { filenameStem, groupDialogue, isImageFile, readDialogueFile, saveFile } from "./io.js"
 import { readPsdPageAsync } from "./image-processing.js"
 import { isPsdFile, psdHeader } from "./psd-import.js"
@@ -1452,8 +1452,10 @@ function renderCleanupOverlay() {
     overlays.querySelector(".cleanup-region")?.remove()
     return
   }
-  canvas.width = pageCanvas.width
-  canvas.height = pageCanvas.height
+  syncCanvasSize(canvas, pageCanvas.width, pageCanvas.height)
+  // The old unconditional width/height assignment doubled as the frame clear; with the guarded
+  // resize above the clear must be explicit so strokes never accumulate across pointermoves.
+  canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height)
   const rect = cleanupRectangle(box)
   const left = Math.floor(rect.x * canvas.width)
   const top = Math.floor(rect.y * canvas.height)
