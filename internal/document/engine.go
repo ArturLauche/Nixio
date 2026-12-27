@@ -29,6 +29,15 @@ type Snapshot struct {
 	CanRedo bool
 }
 
+// PageProbe is a clone-free identity read for staleness checks: the save state plus
+// the stable key of one page, captured under a single read lock so it stays atomic
+// like a full Snapshot without paying for a project clone.
+type PageProbe struct {
+	State   SaveState
+	PageKey string
+	HasPage bool // false when the project is nil or the index is out of range
+}
+
 // Command mutates a cloned Project inside an atomic transaction.
 // Returning an error rolls back the entire transaction without touching live state or history.
 type Command interface {
@@ -137,6 +146,31 @@ func (e *Engine) Snapshot() Snapshot {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return e.snapshotLocked()
+}
+
+func probeFromProject(state SaveState, p *domain.Project, index int) PageProbe {
+	pr := PageProbe{State: state}
+	if p != nil && index >= 0 && index < len(p.Pages) {
+		pr.PageKey = PageKey(p.Pages[index])
+		pr.HasPage = true
+	}
+	return pr
+}
+
+// ProbePage reads the identity fields a captured-work ticket compares — save state
+// and the stable key of the page at index — under one read lock and without cloning
+// the project. Per-frame getters use it instead of Snapshot so validating a ticket
+// never pays for a full project clone.
+func (e *Engine) ProbePage(index int) PageProbe {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return probeFromProject(e.saveStateLocked(), e.project, index)
+}
+
+// ProbeFromSnapshot derives the same probe from an already-captured Snapshot so
+// callers holding one keep a single atomic read instead of re-reading the engine.
+func ProbeFromSnapshot(s Snapshot, index int) PageProbe {
+	return probeFromProject(s.State, s.Project, index)
 }
 
 // Open replaces the active document, increments generation, clears history, and resets save state.
