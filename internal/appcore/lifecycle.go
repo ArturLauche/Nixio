@@ -267,7 +267,7 @@ func (c *Controller) ClearPendingReview() {
 func (c *Controller) OCRInbox() []OCRReviewRow {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	if len(c.ocrInbox) == 0 || !c.ocrWork.matches(c.Engine.Snapshot()) {
+	if len(c.ocrInbox) == 0 || !c.ocrWork.matches(c.Engine.ProbePage(c.ocrWork.index)) {
 		return nil
 	}
 	return append([]OCRReviewRow(nil), c.ocrInbox...)
@@ -283,7 +283,7 @@ func (c *Controller) ClearOCRInbox() {
 func (c *Controller) CurrentRedrawPreview() *RedrawPreview {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	if c.redrawPreview == nil || !c.redrawWork.matches(c.Engine.Snapshot()) {
+	if c.redrawPreview == nil || !c.redrawWork.matches(c.Engine.ProbePage(c.redrawWork.index)) {
 		return nil
 	}
 	cp := *c.redrawPreview

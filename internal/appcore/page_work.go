@@ -28,7 +28,7 @@ func (c *Controller) BeginPageWork(s document.Snapshot, index int, ocr bool) (Pa
 	w := PageWork{invalid: new(atomic.Bool), base: s.State, index: index, pageID: document.PageKey(p), digest: sha256.Sum256(p.ImageBytes), ocr: ocr}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed || !w.matches(c.Engine.Snapshot()) {
+	if c.closed || !w.matches(c.Engine.ProbePage(w.index)) {
 		return PageWork{}, domain.ErrStaleRevision
 	}
 	if ocr {
@@ -44,8 +44,8 @@ func (c *Controller) BeginPageWork(s document.Snapshot, index int, ocr bool) (Pa
 	}
 	return w, nil
 }
-func (w PageWork) matches(s document.Snapshot) bool {
-	return w.invalid != nil && !w.invalid.Load() && s.Project != nil && s.State.Generation == w.base.Generation && s.State.ProjectID == w.base.ProjectID && s.State.Revision == w.base.Revision && w.index >= 0 && w.index < len(s.Project.Pages) && document.PageKey(s.Project.Pages[w.index]) == w.pageID
+func (w PageWork) matches(pr document.PageProbe) bool {
+	return w.invalid != nil && !w.invalid.Load() && pr.HasPage && pr.State.Generation == w.base.Generation && pr.State.ProjectID == w.base.ProjectID && pr.State.Revision == w.base.Revision && pr.PageKey == w.pageID
 }
 func (c *Controller) currentLocked(w PageWork) bool {
 	if w.epoch == 0 {
@@ -59,14 +59,14 @@ func (c *Controller) currentLocked(w PageWork) bool {
 func (c *Controller) PageWorkCurrent(w PageWork) bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.currentLocked(w) && w.matches(c.Engine.Snapshot())
+	return c.currentLocked(w) && w.matches(c.Engine.ProbePage(w.index))
 }
 func (c *Controller) workPage(ctx context.Context, w PageWork, ocr bool) (domain.Page, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.Page{}, err
 	}
 	s := c.Engine.Snapshot()
-	if w.ocr != ocr || !w.matches(s) || !c.PageWorkCurrent(w) || sha256.Sum256(s.Project.Pages[w.index].ImageBytes) != w.digest {
+	if w.ocr != ocr || !w.matches(document.ProbeFromSnapshot(s, w.index)) || !c.PageWorkCurrent(w) || sha256.Sum256(s.Project.Pages[w.index].ImageBytes) != w.digest {
 		return domain.Page{}, domain.ErrStaleRevision
 	}
 	return s.Project.Pages[w.index], nil
@@ -76,7 +76,7 @@ func (c *Controller) workPage(ctx context.Context, w PageWork, ocr bool) (domain
 func (c *Controller) EditOCRRow(i int, expected OCRReviewRow, text string, selected bool) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if i < 0 || i >= len(c.ocrInbox) || c.ocrInbox[i] != expected || !c.ocrWork.matches(c.Engine.Snapshot()) {
+	if i < 0 || i >= len(c.ocrInbox) || c.ocrInbox[i] != expected || !c.ocrWork.matches(c.Engine.ProbePage(c.ocrWork.index)) {
 		return false
 	}
 	c.ocrInbox[i].Text = text

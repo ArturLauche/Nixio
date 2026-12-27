@@ -360,7 +360,7 @@ func (c *Controller) RunPageOCRWork(ctx context.Context, ticket PageWork, langua
 		c.mu.Unlock()
 		return nil, err
 	}
-	if !c.currentLocked(ticket) || !ticket.matches(c.Engine.Snapshot()) {
+	if !c.currentLocked(ticket) || !ticket.matches(c.Engine.ProbePage(ticket.index)) {
 		c.mu.Unlock()
 		return nil, domain.ErrStaleRevision
 	}
@@ -602,7 +602,7 @@ func (c *Controller) PreviewPageRedrawWork(ctx context.Context, ticket PageWork,
 		c.mu.Unlock()
 		return nil, err
 	}
-	if !c.currentLocked(ticket) || !ticket.matches(c.Engine.Snapshot()) {
+	if !c.currentLocked(ticket) || !ticket.matches(c.Engine.ProbePage(ticket.index)) {
 		c.mu.Unlock()
 		return nil, domain.ErrStaleRevision
 	}
