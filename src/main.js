@@ -1035,11 +1035,13 @@ let settingsView = null
 let localAgentSettings = null
 function syncTranslationActions() {
   const settings = translation.settings()
+  // One glossary stringify per sync instead of one per page label.
+  const signature = translationSignature(settings)
   byId("resume-translation").disabled = projectBusy() || !resumePending(state.pages, settings)
   byId("pages").querySelectorAll(".page-job").forEach((element, index) => {
     const page = state.pages[index]
     element.dataset.state = page.translationJob?.state ?? "pending"
-    element.textContent = translationLabel(page, settings)
+    element.textContent = translationLabel(page, settings, signature)
   })
   syncTranslationMemory()
   chat?.refreshModelBadge()
@@ -1106,6 +1108,8 @@ function renderPages() {
   const current = selectedIndex()
   const count = state.pages.length
   const settings = translation.settings()
+  // One glossary stringify per render instead of one per page per label/status read.
+  const signature = translationSignature(settings)
   if (!state.importing && !state.openingProject && !state.processingNative) releaseUnusedImages()
   byId("page-count").textContent = count + " / " + pageLimit
   byId("page-indicator").textContent = current === -1 ? "Chưa có trang" : `Trang ${current + 1} / ${count}`
@@ -1153,8 +1157,8 @@ function renderPages() {
       page.url ?? "",
       state.selectedPageIds.has(page.id),
       page.translationJob?.state ?? "pending",
-      translationLabel(page, settings),
-      workbench?.pageStatus(page).status ?? "",
+      translationLabel(page, settings, signature),
+      workbench?.pageStatus(page, signature).status ?? "",
     ]),
     i18n.locale,
   ])
@@ -1198,9 +1202,9 @@ function renderPages() {
       const job = document.createElement("span")
       job.className = "page-job"
       job.dataset.state = page.translationJob?.state ?? "pending"
-      job.textContent = translationLabel(page, settings)
+      job.textContent = translationLabel(page, settings, signature)
       // The production state is a dot with a spoken label and a tooltip, never colour alone.
-      const pageState = workbench?.pageStatus(page)
+      const pageState = workbench?.pageStatus(page, signature)
       const dot = document.createElement("span")
       dot.className = "page-status"
       dot.dataset.status = pageState?.status ?? "empty"

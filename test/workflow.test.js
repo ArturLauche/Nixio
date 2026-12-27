@@ -61,3 +61,22 @@ test("translation status and resume use the same effective notes as the provider
   assert.equal(translationLabel(pages[0], settings), "Thiết lập đã đổi")
   assert.deepEqual(remainingTranslations(pages, settings), pages)
 })
+
+test("translationLabel accepts a hoisted signature without changing per-call behaviour", () => {
+  const settings = { source: "Japanese", target: "Vietnamese", notes: "", direction: "rtl", model: "auto", glossary: "先生 = thầy" }
+  const signature = translationSignature(settings)
+  const done = { translationJob: { kind: "translate", state: "done", signature } }
+  // A hoisted signature equal to the fresh one gives the identical label.
+  assert.equal(translationLabel(done, settings, signature), translationLabel(done, settings))
+  assert.equal(translationLabel(done, settings, signature), "Đã dịch")
+  // A hoisted signature from other settings behaves exactly like changed settings.
+  const other = translationSignature({ ...settings, glossary: "先生 = cô" })
+  assert.equal(translationLabel(done, settings, other), "Thiết lập đã đổi")
+  assert.equal(translationLabel(done, { ...settings, glossary: "先生 = cô" }), "Thiết lập đã đổi")
+  // Non-done states never consult the signature, hoisted or not.
+  for (const state of ["running", "error", "pending"]) {
+    const page = { translationJob: { kind: "translate", state, signature: "stale", error: "boom" } }
+    assert.equal(translationLabel(page, settings, "bogus"), translationLabel(page, settings))
+  }
+  assert.equal(translationLabel({}, settings, "bogus"), "Chưa dịch")
+})

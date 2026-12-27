@@ -910,10 +910,11 @@ export function setupWorkbench({
   }
 
   // --- Explorer ------------------------------------------------------------------------------
-  function pageStatus(page) {
+  function pageStatus(page, signature) {
     // A page with an open QA finding needs review even when its translation job is finished.
+    // Callers that render many pages hoist one signature per pass instead of per page.
     const status = derivePageStatus(page, {
-      signature: translationSignature(),
+      signature: signature ?? translationSignature(),
       openIssues: openIssues?.(page) ?? 0,
     })
     return { status, label: t("ide.pageStatus." + status) }
