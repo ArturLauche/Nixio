@@ -202,7 +202,7 @@ function buildGraph(rawTerms, problems) {
   return { terms, problems }
 }
 
-export function parseTerminologyGraph(glossaryText) {
+function parseGraph(glossaryText) {
   const problems = []
   const rawTerms = []
   let current = null
@@ -233,6 +233,46 @@ export function parseTerminologyGraph(glossaryText) {
     rawTerms.push(current)
   }
   return buildGraph(rawTerms, problems)
+}
+
+// The render path asks for this graph once per stamped box, and a parse walks every line and
+// resolves every relation, so the graph is memoized per glossary text. The memo is a small LRU —
+// a long session must not pin every intermediate glossary text — and the cached graph is frozen:
+// it is shared between callers, so a caller that mutated its copy would poison every later reader.
+export const terminologyGraphCacheLimit = 8
+
+const graphCache = new Map()
+let graphParseCount = 0
+let graphCacheHitCount = 0
+
+function deepFreeze(value) {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value)
+    for (const key of Object.keys(value)) deepFreeze(value[key])
+  }
+  return value
+}
+
+export function parseTerminologyGraph(glossaryText) {
+  const text = String(glossaryText ?? "")
+  const cached = graphCache.get(text)
+  if (cached !== undefined) {
+    graphCacheHitCount++
+    // A hit moves the entry to the newest position, which is what makes the eviction an LRU.
+    graphCache.delete(text)
+    graphCache.set(text, cached)
+    return cached
+  }
+  graphParseCount++
+  const graph = deepFreeze(parseGraph(text))
+  graphCache.set(text, graph)
+  while (graphCache.size > terminologyGraphCacheLimit) graphCache.delete(graphCache.keys().next().value)
+  return graph
+}
+
+// How many real parses the memo has served, for the regression tests that guard the render path.
+export function terminologyGraphCacheStats() {
+  return { parses: graphParseCount, hits: graphCacheHitCount, size: graphCache.size, limit: terminologyGraphCacheLimit }
 }
 
 export function findTerm(graph, ref) {
