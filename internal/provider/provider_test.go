@@ -314,3 +314,75 @@ func TestOSKeyringVaultLifecycleAndDefaultFallback(t *testing.T) {
 		t.Fatalf("unexpected default vault mode: %s", def.Mode())
 	}
 }
+
+// Regression M09: EstimatedPromptTokens must scale linearly with serialized payload
+// size so the agent runner's budget pre-reservation reflects the actual prompt about
+// to be sent, not a flat per-call figure. Small payload -> small estimate; large
+// payload -> proportionally larger; deterministic across calls.
+func TestEstimatedPromptTokensScalesWithPayloadSize(t *testing.T) {
+	small := RequestSpec{
+		Provider:  ProviderOpenAI,
+		Operation: "chat.completions",
+		Model:     "gpt-5-mini",
+		Payload: map[string]any{
+			"messages": []map[string]any{
+				{"role": "user", "content": "hi"},
+			},
+		},
+	}
+	smallEst := small.EstimatedPromptTokens()
+	if smallEst <= 0 {
+		t.Fatalf("expected positive estimate for small payload, got %d", smallEst)
+	}
+	if smallEst > 200 {
+		t.Fatalf("expected small estimate (<200) for tiny payload, got %d", smallEst)
+	}
+
+	// ~20KB of repeated content across system+user messages
+	largeContent := strings.Repeat("The quick brown fox jumps over the lazy dog. ", 400)
+	large := RequestSpec{
+		Provider:  ProviderOpenAI,
+		Operation: "chat.completions",
+		Model:     "gpt-5-mini",
+		Payload: map[string]any{
+			"messages": []map[string]any{
+				{"role": "system", "content": largeContent},
+				{"role": "user", "content": largeContent},
+			},
+		},
+	}
+	largeEst := large.EstimatedPromptTokens()
+	if largeEst <= smallEst*20 {
+		t.Fatalf("expected large payload estimate >20x small: small=%d large=%d", smallEst, largeEst)
+	}
+
+	// Deterministic: identical spec must yield identical estimate on every call.
+	if again := large.EstimatedPromptTokens(); again != largeEst {
+		t.Fatalf("estimate not deterministic: %d vs %d", largeEst, again)
+	}
+
+	// Nil payload still accounts for model/operation/provider overhead bytes.
+	empty := RequestSpec{Provider: ProviderGemini, Operation: "generateContent", Model: "gemini-3.1-flash-lite"}
+	if empty.EstimatedPromptTokens() <= 0 {
+		t.Fatalf("expected positive overhead-only estimate for nil payload, got %d", empty.EstimatedPromptTokens())
+	}
+
+	// Estimate must be bounded by payload: doubling content roughly doubles estimate.
+	doubleContent := strings.Repeat("The quick brown fox jumps over the lazy dog. ", 800)
+	double := RequestSpec{
+		Provider:  ProviderOpenAI,
+		Operation: "chat.completions",
+		Model:     "gpt-5-mini",
+		Payload: map[string]any{
+			"messages": []map[string]any{
+				{"role": "system", "content": doubleContent},
+				{"role": "user", "content": doubleContent},
+			},
+		},
+	}
+	doubleEst := double.EstimatedPromptTokens()
+	ratio := float64(doubleEst) / float64(largeEst)
+	if ratio < 1.8 || ratio > 2.2 {
+		t.Fatalf("expected ~2x ratio for 2x content, got %.2f (large=%d double=%d)", ratio, largeEst, doubleEst)
+	}
+}

@@ -59,6 +59,33 @@ type RequestSpec struct {
 	Timeout   time.Duration
 }
 
+// estimatedBytesPerToken is the conservative bytes-per-token divisor for budget
+// pre-reservation. JSON wire payloads (system prompt + conversation + tool schemas)
+// skew denser than plain prose; ~4 bytes/token is a widely used lower-bound ratio
+// for mixed JSON+text content across OpenAI/Gemini/Anthropic tokenizers. The estimate
+// deliberately errs toward under-reserving so Reconcile with actual provider-reported
+// usage remains the source of truth for billing; Reserve only gates whether a call
+// may start under MaxTotalTokens.
+const estimatedBytesPerToken = 4
+
+// EstimatedPromptTokens returns a deterministic sizing estimate of the prompt token
+// count for this request, derived from the serialized payload byte length plus the
+// model/operation fields Transport.build adds before wire serialization. The agent
+// runner uses it for atomic budget pre-reservation (M09) so MaxTotalTokens bounds
+// real spend instead of a flat per-call figure. This is a budget-gating heuristic
+// only; actual usage is reconciled from provider-reported counts after the call.
+// Payloads built by Conversation.Request contain only JSON-marshalable types, so a
+// marshal failure indicates a programming error and yields 0 rather than silently
+// reserving a fabricated nonzero value.
+func (s RequestSpec) EstimatedPromptTokens() int {
+	body, err := json.Marshal(s.Payload)
+	if err != nil {
+		return 0
+	}
+	overhead := len(s.Model) + len(s.Operation) + len(string(s.Provider))
+	return (len(body) + overhead) / estimatedBytesPerToken
+}
+
 type UsageMetrics struct {
 	PromptTokens int `json:"promptTokens"`
 	OutputTokens int `json:"outputTokens"`
