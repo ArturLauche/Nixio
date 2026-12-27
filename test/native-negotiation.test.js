@@ -332,3 +332,15 @@ test("an incompatible worker leaves the renderer export output unchanged", async
   assert.deepEqual(requested, ["capabilities"], "the native png operation is never attempted")
   assert.equal(renderer.nativeProtocolError().code, PROTOCOL_CODE)
 })
+
+test("closing a native worker before its queued call starts cannot spawn a process", async () => {
+  const native = new worker.NativeWorker(process.execPath, { isolated: true })
+  let requests = 0
+  native.request = () => { requests++; return Promise.resolve({ result: { ok: true } }) }
+  const done = native.call("capabilities")
+  native.close()
+  await assert.rejects(done, /stopped/)
+  assert.equal(requests, 0)
+  assert.equal(native.queued, 0)
+  assert.equal(native.reusable, false)
+})

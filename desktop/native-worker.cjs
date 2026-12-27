@@ -68,6 +68,12 @@ class NativeWorker extends TextureWorker {
     }
   }
 
+  // A protocol mismatch poisons every later call on this worker even while the process stays
+  // alive for its file handles, so the queue must drop it instead of reusing it.
+  get reusable() {
+    return this.available && this.protocolError === null
+  }
+
   call(operation, options = {}, data = new Uint8Array(), onProgress) {
     if (!this.available) return Promise.reject(new Error("Chưa biên dịch worker C#. Chạy npm run desktop:native."))
     // An incompatible worker may still be running for its file handles, so later requests fail on the
@@ -88,7 +94,11 @@ class NativeWorker extends TextureWorker {
     this.queued++
     // Copy at enqueue time so later edits cannot mutate an in-flight request.
     const bytes = Buffer.from(data)
-    const run = () => this.request(metadata, bytes, operation === "ocr" ? 90000 : 120000, onProgress)
+    const run = () => {
+      // Closing a worker before its queued microtask starts must not spawn another process.
+      if (!this.available) throw new Error("Texture worker stopped.")
+      return this.request(metadata, bytes, operation === "ocr" ? 90000 : 120000, onProgress)
+    }
     const result = this.tail.then(run)
     this.tail = result.catch(() => {})
     return result.finally(() => { this.queued-- })
