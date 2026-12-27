@@ -140,3 +140,11 @@ Node 22.12+, `node:test` + `node:assert/strict`; tên test là câu mô tả hà
 - Mọi package Go có khai báo chính xác trong [policy.json](docs/architecture/policy.json). Dùng facade hiện có trước khi mở cạnh mới. Một ngoại lệ cần đúng hai package, owner, lý do, điều kiện loại bỏ và hạn cụ thể. Gỡ ngoại lệ khi cạnh biến mất.
 - Engine giữ quyền ghi tài liệu duy nhất qua lệnh và CAS. Module render, storage, worker và provider nhận DTO hay dữ liệu chụp theo tác vụ. Widget chỉ thay đổi trên vòng lặp Gio. Thay đổi đi qua một hợp đồng có test với lỗi hoặc hủy, không dọn tràn sang owner khác.
 - Chạy `go run ./cmd/archguard check`, `go test -race ./internal/architecture`, test owner và consumer. Khi API chọn lọc, schema, KTR1, quyền, i18n hoặc bundle thay đổi, xem [sổ hợp đồng](docs/architecture/compatibility.md) và ghi cách di trú cùng rollback. Giữ test cũ và cập nhật fixture theo thay đổi có chủ đích.
+
+## 11. Ranh giới lõi desktop-v1 và shell Rust
+
+- Hợp đồng giữa shell Rust (`desktop-rust/`) và lõi Go (`cmd/nixio-core`) nằm ở `contracts/desktop-v1/` và `internal/ipc`. Thêm method phải cập nhật method ledger, capability, fixture và test hai phía; đổi layout frame hoặc nghĩa lỗi phải tăng protocol major.
+- `cmd/nixio-core` không được import `gioui.org`, `internal/ui` hay module UI. `internal/appcore` không được import `internal/ipc`/`internal/desktopapi`. Chạy `go run ./cmd/archguard check` trước khi mở PR.
+- Rust chỉ giữ GUI, trình bày và IPC adapter. Không thêm renderer chữ nghiệp vụ, lưu trữ, workflow hay business rule vào Rust; không mở localhost server, không spawn worker C# từ Rust, không tìm binary core qua `PATH` hay thư mục hiện tại.
+- Mọi lệnh sửa tài liệu đi qua `apply_command` với `documentId`, `generation`, `expectedRevision`; ảnh xem trước đi bằng binary frame có token, không base64. Test xuyên ngôn ngữ phải chạy với binary `nixio-core` thật (`scripts/test-desktop-contract.sh`), không chỉ mock.
+- Shell Rust là spike thử nghiệm cho tới khi đạt gate ở `docs/rust-native-migration.md`; không đổi mặc định, không xóa Electron/Gio, không phát hành khi chưa có bằng chứng trên máy thật.

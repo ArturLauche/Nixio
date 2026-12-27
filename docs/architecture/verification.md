@@ -23,6 +23,40 @@ Race detector chạy 20 lượt với các bộ xuất, page ticket, preview k�
 
 Bài mô tả Gio dùng con trỏ và cây semantic để thực hiện chọn mẫu, đổi cỡ chữ, Undo/Redo, hủy đóng, lưu và xuất PNG. Các test canvas hiện có kiểm tra kéo, tay nắm, nét cọ và bộ đọc ảnh Gio. Chạy smoke sau các frame thật thử command/save/reopen/PNG/ZIP/KTR1. Windows và macOS CI Go có unit, race và gói portable. Việc thao tác GUI Go với trình cài đặt ký số trên Windows/macOS cần chạy riêng.
 
+## Baseline Rust-native Phase 0
+
+Mốc `e0e7a1427872b3a5ad02fd61b456ed097f0590b2` (nhánh `freebuff/5a310d8bf60d5551e3e313b4`). Máy này có Go 1.24.3, Rust 1.101.0 và Node v24.22.1 trong `.tools/`; thiếu .NET SDK, Tesseract, `libxkbcommon-dev` và `libwayland-dev`, và không có sudo.
+
+| Phép kiểm | Kết quả thực tế |
+|---|---|
+| `go test -race -count=1 -json ./...` | 479 đạt, 1 lỗi, 3 bỏ qua; `cmd/nixio` và `internal/ui` không build được vì thiếu `xkbcommon` và `wayland-client` (10 bài trong hai gói không chạy, tổng 483 so với 493 của CI tham chiếu) |
+| Lỗi Go | `TestMangaWorkflowsC01ThroughC11`: C05 nhận font `DejaVu Sans` của máy thay vì font mong đợi. `TestProviderRateLimiterHonorsRetryAfterAndContextCancel` lỗi một lần do thời gian ở lượt đầu, đạt ở lượt JSON |
+| `npm test` sau `npm ci` | 1807 đạt, 0 lỗi, 47 bỏ qua (tổng 1854), mã thoát 0 |
+| `go test -race ./internal/agent/session ./internal/architecture` | Đạt |
+| `go run ./cmd/archguard check` | Đạt: 21 module, 148 tệp Go, 48 hợp đồng API |
+| `go vet ./internal/agent/session` | Đạt |
+
+B01 sửa trần byte của một mục spill bằng `min(MaxEntryBytes, MaxRunBytes, MaxGlobalBytes)`. B02 thêm giới hạn số mục `MaxRunEntries` (mặc định 256) và `MaxEntries` (mặc định 1024), đẩy LRU khi vượt. Test hồi quy nằm ở `internal/agent/session/spill_bounds_test.go`. Chi tiết ở [sổ parity-native](../native-parity-ledger.md).
+
+## Migration Rust-native Phase 1
+
+Máy này cũng thiếu display; `libxkbcommon-dev` và `libwayland-dev` không có. `cargo check`/`cargo build` của `nixio-ui` đạt nhờ tắt feature `accesskit` (feature đó kéo `wayland-sys`) và chỉ bật `glow` + `x11`.
+
+| Phép kiểm | Kết quả thực tế |
+|---|---|
+| `go run ./cmd/archguard check` | Đạt: 24 module, 159 tệp Go, 48 hợp đồng API |
+| `go vet ./cmd/nixio-core ./internal/ipc ./internal/desktopapi ./internal/appcore ./internal/storage` | Đạt |
+| `go test -race -count=1 ./internal/ipc ./internal/desktopapi ./internal/appcore ./internal/storage ./internal/architecture` | Đạt |
+| `go test -race -count=1 -json ./...` | 488 đạt, 1 lỗi, 3 bỏ qua; `internal/ui` và `cmd/nixio` vẫn không build do thiếu `xkbcommon`/`wayland-client` (`gioui.org/app/internal/xkb`, `gioui.org/internal/vk`); lỗi còn lại là `TestMangaWorkflowsC01ThroughC11` (font máy) như Phase 0 |
+| `go build -trimpath -o .tools/bin/nixio-core ./cmd/nixio-core` | Đạt; `go list -deps` không có `gioui.org` hay `internal/ui` |
+| `NIXIO_CORE_BIN=... cargo test --locked -p nixio-protocol -p nixio-core-client -p nixio-platform` | Đạt: protocol 7, platform 4, core-client 3 (gồm test core thật: handshake → sample → sửa → từ chối stale → preview binary → undo → lưu/mở lại → PNG/ZIP → shutdown) |
+| `cargo check --locked -p nixio-ui` | Đạt, không cảnh báo |
+| `cargo build --locked -p nixio-ui` | Đạt (debug, khoảng 250 MB binary chưa strip); chưa chạy cửa sổ thật |
+| `npm test` | 1807 đạt, 0 lỗi, 47 bỏ qua (tổng 1854), mã thoát 0 |
+| `cargo fmt --check`, `cargo clippy` | Chưa chạy được: toolchain tối giản không có `rustfmt`/`clippy` |
+
+Chi tiết thay đổi và phần chưa làm ở [báo cáo migration](../rust-native-migration.md).
+
 ## Cách đọc phép đo
 
 Các phép đo thực hiện xen kẽ baseline và bản refactor ở commit mã `af7f9fe` trên cùng môi trường, `GOMAXPROCS=2`. Mỗi bên làm nóng gói một lượt trước khi ghi năm lần. Dùng `scripts/package-go-native.sh`, giải nén tarball, kiểm SHA256 và chạy trong thư mục đã giải nén với `LIBGL_ALWAYS_SOFTWARE=1 xvfb-run`. Mỗi lần dùng profile và output mới. RSS lấy mẫu cây tiến trình từ `/proc` mỗi khoảng 35 ms. Mẫu gồm Xvfb, Gio, worker và tiến trình con trong thời điểm chúng tồn tại. Số đỉnh là giá trị quan sát, có thể bỏ lỡ các đỉnh ngắn giữa hai mẫu. Go heap lấy tại cuối smoke.

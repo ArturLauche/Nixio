@@ -1,0 +1,16 @@
+{
+  "id": "req-1",
+  "ok": true,
+  "result": {
+    "protocolMajor": 1,
+    "protocolMinor": 0,
+    "coreVersion": "nixio-core dev",
+    "buildSha": "dev",
+    "capabilities": ["handshake", "health", "open_sample", "apply_command", "render_preview", "export_page_png", "export_chapter_zip", "shutdown"],
+    "worker": {
+      "probed": false,
+      "ready": false
+    },
+    "profileMode": "isolated"
+  }
+}

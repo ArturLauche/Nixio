@@ -17,10 +17,13 @@ var (
 )
 
 // SpillConfig configures memory caps and TTL for bounded, owner-scoped tool output storage (H09).
+// Entry counts are bounded too, so empty or tiny outputs cannot grow the maps without limit.
 type SpillConfig struct {
 	MaxEntryBytes  int
 	MaxRunBytes    int
 	MaxGlobalBytes int
+	MaxRunEntries  int
+	MaxEntries     int
 	TTL            time.Duration
 }
 
@@ -29,6 +32,8 @@ func DefaultSpillConfig() SpillConfig {
 		MaxEntryBytes:  128 * 1024,
 		MaxRunBytes:    512 * 1024,
 		MaxGlobalBytes: 4 * 1024 * 1024,
+		MaxRunEntries:  256,
+		MaxEntries:     1024,
 		TTL:            30 * time.Minute,
 	}
 }
@@ -51,7 +56,9 @@ type SpillStore struct {
 	cfg         SpillConfig
 	entries     map[string]*spillEntry
 	runBytes    map[string]int
+	runCount    map[string]int
 	globalBytes int
+	globalCount int
 	accessSeq   uint64
 	nowFn       func() time.Time
 }
@@ -67,6 +74,12 @@ func NewSpillStore(cfg SpillConfig) *SpillStore {
 	if cfg.MaxGlobalBytes <= 0 {
 		cfg.MaxGlobalBytes = def.MaxGlobalBytes
 	}
+	if cfg.MaxRunEntries <= 0 {
+		cfg.MaxRunEntries = def.MaxRunEntries
+	}
+	if cfg.MaxEntries <= 0 {
+		cfg.MaxEntries = def.MaxEntries
+	}
 	if cfg.TTL <= 0 {
 		cfg.TTL = def.TTL
 	}
@@ -74,8 +87,26 @@ func NewSpillStore(cfg SpillConfig) *SpillStore {
 		cfg:      cfg,
 		entries:  make(map[string]*spillEntry),
 		runBytes: make(map[string]int),
+		runCount: make(map[string]int),
 		nowFn:    time.Now,
 	}
+}
+
+// effectiveEntryCap is the largest entry that can ever fit in both the run and
+// global budgets. Capping below the smallest budget keeps eviction able to make
+// room: an oversized entry must never be stored beyond its bound.
+func (s *SpillStore) effectiveEntryCap() int {
+	cap := s.cfg.MaxEntryBytes
+	if s.cfg.MaxRunBytes < cap {
+		cap = s.cfg.MaxRunBytes
+	}
+	if s.cfg.MaxGlobalBytes < cap {
+		cap = s.cfg.MaxGlobalBytes
+	}
+	if cap < 0 {
+		return 0
+	}
+	return cap
 }
 
 // TruncateUTF8Safely truncates s to at most maxBytes bytes without ever splitting a UTF-8 rune.
@@ -110,8 +141,8 @@ func (s *SpillStore) Put(projectID, runID, agentID, content string, secrets ...s
 			content = strings.ReplaceAll(content, sec, "[redacted]")
 		}
 	}
-	if len(content) > s.cfg.MaxEntryBytes {
-		content = TruncateUTF8Safely(content, s.cfg.MaxEntryBytes)
+	if entryCap := s.effectiveEntryCap(); len(content) > entryCap {
+		content = TruncateUTF8Safely(content, entryCap)
 		truncated = true
 	}
 
@@ -121,14 +152,14 @@ func (s *SpillStore) Put(projectID, runID, agentID, content string, secrets ...s
 	s.evictExpiredLocked(now)
 
 	size := len(content)
-	// Evict oldest entries in this run if run cap would be exceeded.
-	for s.runBytes[runID]+size > s.cfg.MaxRunBytes {
+	// Evict oldest entries in this run until both byte and count budgets have room.
+	for s.runBytes[runID]+size > s.cfg.MaxRunBytes || s.runCount[runID]+1 > s.cfg.MaxRunEntries {
 		if !s.evictLRULocked(runID) {
 			break
 		}
 	}
-	// Evict oldest entries globally if global cap would be exceeded.
-	for s.globalBytes+size > s.cfg.MaxGlobalBytes {
+	// Evict oldest entries globally until both byte and count budgets have room.
+	for s.globalBytes+size > s.cfg.MaxGlobalBytes || s.globalCount+1 > s.cfg.MaxEntries {
 		if !s.evictLRULocked("") {
 			break
 		}
@@ -147,7 +178,9 @@ func (s *SpillStore) Put(projectID, runID, agentID, content string, secrets ...s
 		access:    s.accessSeq,
 	}
 	s.runBytes[runID] += size
+	s.runCount[runID]++
 	s.globalBytes += size
+	s.globalCount++
 	return ref, truncated
 }
 
@@ -210,9 +243,17 @@ func (s *SpillStore) deleteLocked(ent *spillEntry) {
 	if s.runBytes[ent.runID] <= 0 {
 		delete(s.runBytes, ent.runID)
 	}
+	s.runCount[ent.runID]--
+	if s.runCount[ent.runID] <= 0 {
+		delete(s.runCount, ent.runID)
+	}
 	s.globalBytes -= ent.size
 	if s.globalBytes < 0 {
 		s.globalBytes = 0
+	}
+	s.globalCount--
+	if s.globalCount < 0 {
+		s.globalCount = 0
 	}
 }
 

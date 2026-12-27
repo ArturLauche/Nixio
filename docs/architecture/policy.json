@@ -57,7 +57,10 @@
       ],
       "testOnly": [],
       "forbiddenReach": [
-        "archguard"
+        "archguard",
+        "desktopapi",
+        "ipc",
+        "core"
       ],
       "externalPrefixes": []
     },
@@ -279,7 +282,10 @@
       "testOnly": [],
       "forbiddenReach": [
         "archguard",
-        "desktop"
+        "desktop",
+        "desktopapi",
+        "ipc",
+        "core"
       ],
       "externalPrefixes": [],
       "publicFieldLimits": {
@@ -765,7 +771,10 @@
       ],
       "forbiddenReach": [
         "archguard",
-        "desktop"
+        "desktop",
+        "desktopapi",
+        "ipc",
+        "core"
       ],
       "externalPrefixes": [
         "gioui.org"
@@ -859,6 +868,125 @@
         "review",
         "session",
         "storage",
+        "ui"
+      ],
+      "externalPrefixes": []
+    },
+    {
+      "name": "ipc",
+      "root": "internal/ipc",
+      "packages": [
+        "internal/ipc"
+      ],
+      "owner": "Desktop IPC",
+      "responsibility": "Framed wire protocol, request validation, sequence and bounded event queue",
+      "dataOwner": "Per-session request IDs and event queue",
+      "entrypoints": [
+        "internal/ipc.Server"
+      ],
+      "contracts": [
+        "desktop-v1 frames, requests, responses, errors and events"
+      ],
+      "tests": [
+        "go test -race ./internal/ipc"
+      ],
+      "risk": "boundary compatibility",
+      "legacyOracle": "None; contracts/desktop-v1 fixtures",
+      "allowed": [],
+      "testOnly": [],
+      "forbiddenReach": [
+        "agent",
+        "archguard",
+        "chapterexport",
+        "desktop",
+        "document",
+        "domain",
+        "i18n",
+        "imagebridge",
+        "jobs",
+        "orchestrator",
+        "policy",
+        "provider",
+        "render",
+        "review",
+        "session",
+        "storage",
+        "ui",
+        "update",
+        "smoke",
+        "appcore",
+        "desktopapi",
+        "core"
+      ],
+      "externalPrefixes": []
+    },
+    {
+      "name": "desktopapi",
+      "root": "internal/desktopapi",
+      "packages": [
+        "internal/desktopapi"
+      ],
+      "owner": "Desktop application facade",
+      "responsibility": "Versioned DTO facade over appcore use cases and cursor checks",
+      "dataOwner": "Cursor checks, preview attachment tokens and response DTOs",
+      "entrypoints": [
+        "desktopapi.Service.Handle"
+      ],
+      "contracts": [
+        "desktop-v1 method ledger and DTOs"
+      ],
+      "tests": [
+        "go test -race ./internal/desktopapi"
+      ],
+      "risk": "state integrity",
+      "legacyOracle": "Go/Gio workstation and Electron IPC",
+      "allowed": [
+        "appcore",
+        "document",
+        "domain",
+        "ipc",
+        "render",
+        "storage"
+      ],
+      "testOnly": [],
+      "forbiddenReach": [
+        "archguard",
+        "core",
+        "desktop",
+        "smoke",
+        "ui"
+      ],
+      "externalPrefixes": []
+    },
+    {
+      "name": "core",
+      "root": "cmd/nixio-core",
+      "packages": [
+        "cmd/nixio-core"
+      ],
+      "owner": "Headless core entrypoint",
+      "responsibility": "Process bootstrap, flags and stdin/stdout desktop-v1 serving",
+      "dataOwner": "Process lifetime",
+      "entrypoints": [
+        "cmd/nixio-core"
+      ],
+      "contracts": [
+        "desktop-v1 process transport and CLI flags"
+      ],
+      "tests": [
+        "go test -race ./cmd/nixio-core"
+      ],
+      "risk": "boundary compatibility",
+      "legacyOracle": "Go/Gio CLI and Electron desktop main",
+      "allowed": [
+        "desktopapi",
+        "ipc"
+      ],
+      "testOnly": [],
+      "forbiddenReach": [
+        "archguard",
+        "desktop",
+        "smoke",
         "ui"
       ],
       "externalPrefixes": []

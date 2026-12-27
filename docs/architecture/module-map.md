@@ -16,8 +16,11 @@ Mốc kiểm kê là `9cdc00afd48fd218a16b2705cd1e494f9b38495c`, sau khi PR #232
 | Giao diện | ui, i18n | Gio sở hữu widget và sự kiện. i18n giữ catalogue. Test thao tác qua Gio Router, smoke gói Linux. |
 | Cập nhật | update | Chữ ký, stage, xác nhận khỏe và rollback binary. Test với fixture và khóa công khai repo. |
 | Điểm vào | cmd/nixio | Flags, lựa chọn profile và vòng đời ứng dụng. Build và smoke từ nhị phân. |
+| Giao thức desktop | ipc, desktopapi | Khung JSON/binary desktop-v1, kiểm request/event, facade DTO có cursor generation/revision, token ảnh xem trước. Rust và Go dùng chung fixture trong `contracts/desktop-v1/`. |
+| Lõi headless | cmd/nixio-core | Entrypoint stdio mới, không import Gio. Policy chặn `ui`, `desktop`, `smoke`, `archguard` và mọi dependency ngoài. |
+| Shell Rust | desktop-rust | Workspace 4 crate: protocol, core-client, platform, ui (egui/eframe). Chỉ trình bày và gọi lõi Go qua stdio. |
 
-Ở mốc khảo sát, `workstation.go` có 1.351 dòng, `lifecycle.go` 835, `workflows.go` 974, `runner.go` 1.315 và `harness.go` 1.956. Workstation giữ cả widget, dispatch, xác minh smoke và các điểm chạm vào dependency của Controller. Các callback từ scheduler và Agent giao việc về vòng lặp Gio. `Engine.mu` giữ transaction và history, `Controller.mu` bảo vệ đường dẫn, trạng thái job và preview. Agent có mutex theo phiên, DAG và bộ nhớ cục bộ. Ngăn xếp hiện tại giữ một `go.mod` và một ứng dụng Gio cùng worker KTR1.
+Ở mốc khảo sát, `workstation.go` có 1.351 dòng, `lifecycle.go` 835, `workflows.go` 974, `runner.go` 1.315 và `harness.go` 1.956. Workstation giữ cả widget, dispatch, xác minh smoke và các điểm chạm vào dependency của Controller. Các callback từ scheduler và Agent giao việc về vòng lặp Gio. `Engine.mu` giữ transaction và history, `Controller.mu` bảo vệ đường dẫn, trạng thái job và preview. Agent có mutex theo phiên, DAG và bộ nhớ cục bộ. Ngăn xếp hiện tại giữ một `go.mod`, ứng dụng Gio và worker KTR1. Lõi headless `cmd/nixio-core` dùng chung `appcore`/`storage`/`render` nhưng tách khỏi Gio; shell Rust nằm ngoài module Go. Policy hiện có 24 module Go; `go run ./cmd/archguard check` xác minh 159 tệp Go và 48 hợp đồng API.
 
 ```mermaid
 flowchart LR

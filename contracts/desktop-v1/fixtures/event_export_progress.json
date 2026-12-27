@@ -1,0 +1,11 @@
+{
+  "seq": 3,
+  "type": "export.progress",
+  "jobId": "job-1",
+  "generation": 2,
+  "revision": 2,
+  "payload": {
+    "done": 1,
+    "total": 2
+  }
+}

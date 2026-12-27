@@ -40,7 +40,7 @@ Eight built-in role contracts are supported: `coordinator`, `planner`, `translat
 
 - Checkpoints save atomically (`0600` temp+fsync+rename, schema v1 + SHA-256) under `<UserDataDir>/agent-runs/<runId>.json` containing metadata and pending patch sets only — **never** raw page images or API keys.
 - Startup transitions active crash states to `interrupted` without automatic paid replay. Users can inspect/restore pending proposals for the matching project, clear logs, or export redacted JSON diagnostics (`ExportRedactedDiagnostic` strips dialogue, paths, and credentials).
-- Oversized tool outputs spill into `(ProjectID, RunID)`-scoped `SpillStore` with secret redaction and UTF-8-safe truncation.
+- Oversized tool outputs spill into `(ProjectID, RunID)`-scoped `SpillStore` with secret redaction and UTF-8-safe truncation. Entries are clamped to the smallest byte budget, and entry counts are bounded too (`MaxRunEntries` default 256, `MaxEntries` default 1024) with LRU eviction.
 
 ## 6. Provider Compatibility Matrix
 
