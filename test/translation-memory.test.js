@@ -14,6 +14,7 @@ import {
   pruneTranslationMemory,
   sanitizeTranslationMemory,
   translationMemoryEntryLimit,
+  translationMemoryLookupVisits,
   translationMemoryScope,
   translationMemorySummary,
   validateTranslationMemoryEntry,
@@ -146,6 +147,116 @@ test("the memory is scoped by language pair and glossary version", () => {
   assert.equal(lookupTranslation(store.memory(), { text: "おはよう", scope: japaneseVietnamese("先生 = thầy cô") }), null)
   assert.equal(lookupTranslation(store.memory(), { text: "おはよう", scope: translationMemoryScope({ source: "Korean", target: "Vietnamese", glossary: "先生 = thầy" }) }), null)
   assert.deepEqual(translationMemorySummary(store.memory(), scope), { total: 1, reviewed: 1, machine: 0 })
+})
+
+// --- the lookup index ----------------------------------------------------------------------------
+//
+// The lookup is indexed, so these tests pin what the index must never change: which entry wins a
+// tie, and that mutations after the index was built are still visible.
+
+test("a full tie across tiers keeps the earliest stored entry", () => {
+  const plain = translationMemoryScope({ source: "ja", target: "vi", glossary: "" })
+  const current = { ...plain, glossaryKey: plain.glossaryKey + ":r2:1" }
+  const earlier = { ...plain, glossaryKey: plain.glossaryKey + ":r1:1" }
+  // "Ohayou!" reaches the query through the folded tier, "ohayou" from an earlier series revision
+  // through the previous-series tier; both are reviewed and score 0.95, so only storage order
+  // separates them.
+  const folded = { id: "folded", source: "Ohayou!", target: "A", sourceLanguage: "ja", targetLanguage: "vi", glossaryKey: current.glossaryKey, page: "", style: "", reviewed: true, confidence: 1, hits: 0, createdAt: 1, updatedAt: 5 }
+  const series = { id: "series", source: "ohayou", target: "B", sourceLanguage: "ja", targetLanguage: "vi", glossaryKey: earlier.glossaryKey, page: "", style: "", reviewed: true, confidence: 1, hits: 0, createdAt: 1, updatedAt: 5 }
+  const query = { text: "ohayou", scope: current }
+  assert.equal(lookupTranslation({ version: 1, entries: [folded, series] }, query).entry.id, "folded")
+  assert.equal(lookupTranslation({ version: 1, entries: [series, folded] }, query).entry.id, "series")
+})
+
+test("an exact pair and a Dice-identical pair tie by storage order", () => {
+  const scope = japaneseVietnamese()
+  // "aba" and "bab" carry the same bigram multiset, so Dice scores the near pair 1 — exactly what
+  // an exact match scores — and nothing but the storage order can separate them.
+  const exact = { id: "exact", source: "aba", target: "A", sourceLanguage: scope.sourceLanguage, targetLanguage: scope.targetLanguage, glossaryKey: scope.glossaryKey, page: "", style: "", reviewed: true, confidence: 1, hits: 0, createdAt: 1, updatedAt: 5 }
+  const dice = { id: "dice", source: "bab", target: "B", sourceLanguage: scope.sourceLanguage, targetLanguage: scope.targetLanguage, glossaryKey: scope.glossaryKey, page: "", style: "", reviewed: true, confidence: 1, hits: 0, createdAt: 1, updatedAt: 5 }
+  const query = { text: "aba", scope }
+  assert.equal(lookupTranslation({ version: 1, entries: [dice] }, query).similarity, 1)
+  assert.equal(lookupTranslation({ version: 1, entries: [exact, dice] }, query).entry.id, "exact")
+  assert.equal(lookupTranslation({ version: 1, entries: [dice, exact] }, query).entry.id, "dice")
+})
+
+test("the index sees pairs recorded and approved after it was built", () => {
+  const scope = japaneseVietnamese()
+  const store = createTranslationMemoryStore()
+  store.record({ source: "おはよう", target: "Chào" }, { scope }, { now: 1 })
+  // The first lookup builds the index; approval flips `reviewed` in place and recording appends,
+  // and both must be visible to the very next lookup.
+  assert.equal(store.lookup({ text: "おはよう", scope }).reviewed, false)
+  store.approve(store.memory().entries[0].id, { now: 2 })
+  const approved = store.lookup({ text: "おはよう", scope })
+  assert.equal(approved.reviewed, true)
+  assert.equal(approved.autoApplicable, true)
+  store.record({ source: "また明日", target: "Hẹn mai" }, { scope }, { now: 3, reviewed: true })
+  assert.equal(store.lookup({ text: "また明日", scope }).entry.target, "Hẹn mai")
+})
+
+test("recording at the cap keeps the index in sync when the entry count does not change", () => {
+  const scope = japaneseVietnamese()
+  const store = createTranslationMemoryStore({
+    version: 1,
+    entries: Array.from({ length: translationMemoryEntryLimit }, (_, index) => ({
+      id: "e" + index, source: "s" + index, target: "t" + index,
+      sourceLanguage: scope.sourceLanguage, targetLanguage: scope.targetLanguage, glossaryKey: scope.glossaryKey,
+      page: "", style: "", reviewed: true, confidence: 1, hits: 0, createdAt: index, updatedAt: index,
+    })),
+  })
+  assert.equal(store.lookup({ text: "s0", scope }).entry.id, "e0")
+  // The push and the prune splice cancel out, so only an index maintained in place stays correct.
+  store.record({ source: "brand new", target: "mới" }, { scope }, { now: translationMemoryEntryLimit + 1, reviewed: true })
+  assert.equal(store.size, translationMemoryEntryLimit)
+  assert.equal(store.lookup({ text: "brand new", scope }).entry.target, "mới")
+  assert.equal(store.lookup({ text: "s0", scope }), null, "the evicted pair is gone from the index")
+})
+
+test("a pair pushed into the entries array directly is found on the next lookup", () => {
+  const scope = japaneseVietnamese()
+  const memory = { version: 1, entries: [] }
+  assert.equal(lookupTranslation(memory, { text: "おはよう", scope }), null)
+  memory.entries.push({ id: "x", source: "おはよう", target: "Chào", sourceLanguage: scope.sourceLanguage, targetLanguage: scope.targetLanguage, glossaryKey: scope.glossaryKey, page: "", style: "", reviewed: true, confidence: 1, hits: 0, createdAt: 1, updatedAt: 1 })
+  assert.equal(lookupTranslation(memory, { text: "おはよう", scope }).entry.id, "x")
+})
+
+test("the indexed lookup opens a fraction of the store per box at the contract cap", () => {
+  const scope = japaneseVietnamese()
+  // Lengths spread wide, so only a narrow length window is Dice-feasible for a short line — the
+  // shape a real chapter memory has.
+  const entries = Array.from({ length: translationMemoryEntryLimit }, (_, index) => ({
+    id: "scale-" + index,
+    source: "line " + index + " " + String.fromCharCode(97 + (index % 26)).repeat(3 + (index % 380)),
+    target: "dòng " + index,
+    sourceLanguage: scope.sourceLanguage,
+    targetLanguage: scope.targetLanguage,
+    glossaryKey: scope.glossaryKey,
+    page: "",
+    style: "",
+    reviewed: index % 2 === 0,
+    confidence: index % 2 === 0 ? 1 : 0.6,
+    hits: 0,
+    createdAt: index,
+    updatedAt: index,
+  }))
+  const memory = sanitizeTranslationMemory({ version: 1, entries })
+  assert.equal(memory.entries.length, translationMemoryEntryLimit)
+  const boxes = []
+  for (let index = 0; index < 600; index++) {
+    if (index < 12) boxes.push({ id: "hit-" + index, text: entries[index].source })
+    else if (index < 14) boxes.push({ id: "near-" + index, text: entries[index].source.slice(0, -1) })
+    else boxes.push({ id: "miss-" + index, text: "unrelated " + index + " tail" })
+  }
+  const plan = planBoxTranslations(memory, boxes, { scope, page: "p1" })
+  // The six reviewed exact pairs apply on their own; the six machine pairs and the two near
+  // matches are offered, and everything else still needs the provider.
+  assert.deepEqual(plan.hits.map((hit) => hit.boxId), ["hit-0", "hit-2", "hit-4", "hit-6", "hit-8", "hit-10"])
+  assert.equal(plan.suggestions.length, 8)
+  assert.equal(plan.pending.length, 594)
+  // A full scan would open 600 x 4000 entries; the length buckets open a small fraction of that.
+  const opened = translationMemoryLookupVisits()
+  assert.ok(opened < (600 * translationMemoryEntryLimit) / 8, `opened ${opened} entries, expected far below a full scan`)
 })
 
 // --- planning, applying, learning ---------------------------------------------------------------

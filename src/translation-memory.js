@@ -91,6 +91,121 @@ function profileOf(keys) {
   return keys.profile
 }
 
+// Lookup indexes, keyed on the memory object. Only fields that never change after creation are
+// indexed — languages, glossary key, source and fold keys, bigram length — while everything
+// mutable (reviewed, hits, updatedAt, page, style, target) is read live off the entry during a
+// lookup, so approving or reusing a pair never stalen the index. Structural changes maintain the
+// index in place: `insertEntry` only appends and `pruneTranslationMemory` only splices, and both
+// preserve the relative order of the entries that remain, so `positions` (one sequence number per
+// entry, in array order) stays valid without a rebuild. A change made out of band is caught by the
+// reference-and-length check in `indexFor`, which rebuilds. The 4000-entry contract cap bounds the
+// cache, and the WeakMap lets a discarded memory take its index with it. Like `entryKeys` above,
+// the index trusts that an entry's source text is immutable and that the entries array only
+// changes through the helpers in this module.
+const lookupIndexes = new WeakMap()
+
+// Key parts are length-prefixed so two different field tuples can never collide on a separator
+// that appears inside a value.
+const keyPart = (value) => {
+  const text = String(value)
+  return text.length + ":" + text
+}
+
+const scopeKeyOf = (sourceLanguage, targetLanguage, glossaryKey) =>
+  keyPart(sourceLanguage) + keyPart(targetLanguage) + keyPart(glossaryKey)
+
+// Per-entry index keys, derived once, so both a rebuild and an incremental update cost one
+// WeakMap lookup per entry instead of re-deriving strings.
+const entryIndexKeys = new WeakMap()
+
+function indexKeysOf(entry) {
+  const cached = entryIndexKeys.get(entry)
+  if (cached) return cached
+  const keys = keysOf(entry)
+  const record = {
+    scopeKey: scopeKeyOf(entry.sourceLanguage, entry.targetLanguage, entry.glossaryKey),
+    // The previous-series tier matches the glossary prefix rather than the full key, and only ever
+    // on the exact source key. `reviewed` is deliberately not part of the key: approval flips it in
+    // place, and the lookup checks it live.
+    seriesKey: scopeKeyOf(entry.sourceLanguage, entry.targetLanguage, entry.glossaryKey.split(":")[0]) + keyPart(keys.sourceKey),
+    // profileOf(keys).total is exactly max(0, foldKey.length - 1); reading it off the length keeps
+    // the build from constructing a bigram map for entries that may never be Dice-scored.
+    total: Math.max(0, keys.foldKey.length - 1),
+  }
+  entryIndexKeys.set(entry, record)
+  return record
+}
+
+// The cached index is maintained only while it matches the array it was built from; a cache that
+// already lagged behind the array is dropped so the next lookup rebuilds instead of reading
+// half-updated buckets.
+function validLookupIndex(memory) {
+  const index = lookupIndexes.get(memory)
+  return index && index.entries === memory.entries && index.size === memory.entries.length ? index : null
+}
+
+function newScopedIndex() {
+  return { bySource: new Map(), byFold: new Map(), byLength: new Map(), maxLength: 0 }
+}
+
+function pushBucket(map, key, entry) {
+  const bucket = map.get(key)
+  if (bucket) bucket.push(entry)
+  else map.set(key, [entry])
+}
+
+function removeBucket(map, key, entry) {
+  const bucket = map.get(key)
+  if (!bucket) return
+  const at = bucket.indexOf(entry)
+  if (at < 0) return
+  bucket.splice(at, 1)
+  if (!bucket.length) map.delete(key)
+}
+
+// Adds one entry to every bucket its keys imply; shared by the build and the incremental update so
+// the two can never drift apart.
+function indexEntry(scopes, series, entry) {
+  const keys = keysOf(entry)
+  const indexKeys = indexKeysOf(entry)
+  let scoped = scopes.get(indexKeys.scopeKey)
+  if (!scoped) {
+    scoped = newScopedIndex()
+    scopes.set(indexKeys.scopeKey, scoped)
+  }
+  pushBucket(scoped.bySource, keys.sourceKey, entry)
+  pushBucket(scoped.byFold, keys.foldKey, entry)
+  if (indexKeys.total > 0) {
+    pushBucket(scoped.byLength, indexKeys.total, entry)
+    if (indexKeys.total > scoped.maxLength) scoped.maxLength = indexKeys.total
+  }
+  pushBucket(series, indexKeys.seriesKey, entry)
+}
+
+// Appends take the next sequence number and splices drop the evicted entry, so the sequence order
+// keeps matching the array order that tie-breaking relies on.
+function addToLookupIndex(index, memory, entry) {
+  indexEntry(index.scopes, index.series, entry)
+  if (!index.positions.has(entry)) index.positions.set(entry, index.nextSeq++)
+  index.size = memory.entries.length
+}
+
+function removeFromLookupIndex(index, memory, entry) {
+  const keys = keysOf(entry)
+  const indexKeys = indexKeysOf(entry)
+  const scoped = index.scopes.get(indexKeys.scopeKey)
+  if (scoped) {
+    removeBucket(scoped.bySource, keys.sourceKey, entry)
+    removeBucket(scoped.byFold, keys.foldKey, entry)
+    if (indexKeys.total > 0) removeBucket(scoped.byLength, indexKeys.total, entry)
+    // maxLength is deliberately left high: it only widens the length scan, which stays correct.
+    if (!scoped.bySource.size && !scoped.byFold.size && !scoped.byLength.size) index.scopes.delete(indexKeys.scopeKey)
+  }
+  removeBucket(index.series, indexKeys.seriesKey, entry)
+  index.positions.delete(entry)
+  index.size = memory.entries.length
+}
+
 // The glossary's meaning lives in its structure, not only in its letters: folding punctuation away
 // made "A = B" and "AB" share a key, so a pair reviewed against a term that was later deleted kept
 // being applied. Each line keeps its separator split and its directives, term order stays irrelevant,
@@ -211,7 +326,10 @@ export function sanitizeTranslationMemory(memory) {
 const emptyMemory = () => ({ version: translationMemoryVersion, entries: [] })
 
 function insertEntry(memory, entry) {
+  const index = validLookupIndex(memory)
   memory.entries.push(entry)
+  if (index) addToLookupIndex(index, memory, entry)
+  else lookupIndexes.delete(memory)
   pruneTranslationMemory(memory)
   return entry
 }
@@ -234,7 +352,12 @@ export function pruneTranslationMemory(memory, limit = translationMemoryEntryLim
         if (candidate.updatedAt < memory.entries[oldest].updatedAt) oldest = index
       }
     }
-    memory.entries.splice(oldest, 1)
+    // Validity is checked before the splice: a cache that already lagged behind the array is
+    // dropped rather than patched, so the next lookup rebuilds it from the real entries.
+    const lookupIndex = validLookupIndex(memory)
+    const [dropped] = memory.entries.splice(oldest, 1)
+    if (lookupIndex) removeFromLookupIndex(lookupIndex, memory, dropped)
+    else lookupIndexes.delete(memory)
     evicted++
   }
   if (evicted) {
@@ -298,42 +421,79 @@ function betterMatch(candidate, best) {
   return candidate.entry.updatedAt > best.entry.updatedAt
 }
 
-// Best pair for one source line, or null when nothing is close enough for the provider to be spared
-// (or for the user to be offered a suggestion).
-export function lookupTranslation(memory, query = {}, options = {}) {
+// Candidates from different tiers can tie on every key above: a folded pair and a previous-series
+// pair both score 0.95, and a Dice profile identical to the query's scores 1 like an exact pair.
+// The linear scan resolved such ties by array order — the first entry seen won — while the index
+// visits buckets in tier order, so the array position becomes the explicit final key and the same
+// entry keeps winning.
+function compareCandidates(candidate, best, positions) {
+  if (betterMatch(candidate, best)) return 1
+  if (betterMatch(best, candidate)) return -1
+  return positions.get(best.entry) - positions.get(candidate.entry)
+}
+
+// Session-only diagnostic, like the `evicted` counter: how many stored entries the last lookup or
+// plan opened. Tests pin it far below the entry cap so the indexed lookup cannot silently degrade
+// back into a full scan; nothing persists it.
+let lookupVisits = 0
+
+export function translationMemoryLookupVisits() {
+  return lookupVisits
+}
+
+function buildLookupIndex(entries) {
+  const scopes = new Map()
+  const series = new Map()
+  const positions = new Map()
+  for (const [position, entry] of entries.entries()) {
+    // The first position wins, matching the scan, which met a repeated reference earliest.
+    if (!positions.has(entry)) positions.set(entry, position)
+    indexEntry(scopes, series, entry)
+  }
+  return { entries, size: entries.length, scopes, series, positions, nextSeq: entries.length }
+}
+
+// The cached index is served while the entries array is the same object at the same length; the
+// mutation helpers keep that length in sync as they maintain the index, and anything that changed
+// the array out of band fails the check and rebuilds here.
+function indexFor(memory) {
+  const entries = Array.isArray(memory?.entries) ? memory.entries : []
+  const cached = memory && typeof memory === "object" ? lookupIndexes.get(memory) : undefined
+  if (cached && cached.entries === entries && cached.size === entries.length) return cached
+  const built = buildLookupIndex(entries)
+  if (memory && typeof memory === "object") lookupIndexes.set(memory, built)
+  return built
+}
+
+// The fuzzy tier's pre-filter keeps an entry only when 2·min(q, e) / (q + e) >= threshold over the
+// bigram totals q (query) and e (entry), which holds exactly for e in [t·q/(2−t), q·(2−t)/t]. The
+// range is widened by one on both sides: float rounding at an exact boundary must not drop a
+// feasible entry, and the per-entry pre-filter still runs unchanged, so a wider range only costs a
+// comparison. A non-positive threshold never pre-filters, so every length is feasible then.
+function feasibleTotals(queryTotal, threshold, maxTotal) {
+  let lo = 1
+  let hi = maxTotal
+  if (threshold > 0) {
+    lo = Math.max(1, Math.ceil((threshold * queryTotal) / (2 - threshold)) - 1)
+    hi = Math.min(maxTotal, Math.floor((queryTotal * (2 - threshold)) / threshold) + 1)
+  }
+  return lo <= hi ? [lo, hi] : null
+}
+
+// Best pair for one source line against a built index, or null when nothing is close enough for the
+// provider to be spared (or for the user to be offered a suggestion). Each entry is opened in at
+// most one tier — the same tier the linear scan assigned it — and every mutable field is read live
+// off the entry, so the candidate objects are built exactly as the scan built them.
+function lookupInIndex(index, query = {}, options = {}) {
   const threshold = Number.isFinite(options.threshold) ? options.threshold : translationMemoryFuzzyThreshold
   const text = normalizeSourceText(query.text)
   if (!text) return null
   const scope = query.scope ?? translationMemoryScope({})
   const folded = foldSourceText(text)
   const profile = bigramProfile(folded)
+  const scoped = index.scopes.get(scopeKeyOf(scope.sourceLanguage, scope.targetLanguage, scope.glossaryKey))
   let best = null
-  for (const entry of memory?.entries ?? []) {
-    const current = sameScope(entry, scope)
-    const previousSeries = !current && entry.reviewed &&
-      entry.sourceLanguage === scope.sourceLanguage && entry.targetLanguage === scope.targetLanguage &&
-      entry.glossaryKey.split(":")[0] === scope.glossaryKey.split(":")[0]
-    if (!current && !previousSeries) continue
-    const keys = keysOf(entry)
-    if (previousSeries && keys.sourceKey !== text) continue
-    let kind = ""
-    let similarity = 0
-    if (keys.sourceKey === text) {
-      kind = previousSeries ? "near" : "exact"
-      similarity = previousSeries ? foldedSimilarity : 1
-    } else if (keys.foldKey === folded) {
-      kind = "near"
-      similarity = foldedSimilarity
-    } else {
-      // Dice is at most 2·min/(sum), so a pair of very different lengths can be skipped before the
-      // expensive comparison — the difference is what keeps a large memory cheap to search.
-      const other = profileOf(keys)
-      if (!profile.total || !other.total) continue
-      if ((2 * Math.min(profile.total, other.total)) / (profile.total + other.total) < threshold) continue
-      similarity = diceFromProfiles(profile, other)
-      if (similarity >= threshold) kind = "near"
-    }
-    if (!kind) continue
+  const consider = (entry, kind, similarity) => {
     const candidate = {
       kind,
       entry,
@@ -346,14 +506,62 @@ export function lookupTranslation(memory, query = {}, options = {}) {
       styleMatch: Boolean(query.style && entry.style && entry.style === query.style),
       autoApplicable: kind === "exact" && entry.reviewed,
     }
-    if (!best || betterMatch(candidate, best)) best = candidate
+    if (!best || compareCandidates(candidate, best, index.positions) > 0) best = candidate
+  }
+  for (const entry of scoped?.bySource.get(text) ?? []) {
+    lookupVisits++
+    consider(entry, "exact", 1)
+  }
+  // Previous series: same languages and glossary prefix, the exact source key, a reviewed pair.
+  const seriesKey = scopeKeyOf(scope.sourceLanguage, scope.targetLanguage, scope.glossaryKey.split(":")[0]) + keyPart(text)
+  for (const entry of index.series.get(seriesKey) ?? []) {
+    lookupVisits++
+    // A current-scope entry in this bucket is an exact-tier match, not a previous-series one.
+    if (sameScope(entry, scope) || !entry.reviewed) continue
+    consider(entry, "near", foldedSimilarity)
+  }
+  for (const entry of scoped?.byFold.get(folded) ?? []) {
+    lookupVisits++
+    // The exact source key outranks the folded tier, as in the scan's if/else-if chain.
+    if (keysOf(entry).sourceKey === text) continue
+    consider(entry, "near", foldedSimilarity)
+  }
+  if (scoped && profile.total > 0) {
+    const range = feasibleTotals(profile.total, threshold, scoped.maxLength)
+    if (range) {
+      for (let total = range[0]; total <= range[1]; total++) {
+        for (const entry of scoped.byLength.get(total) ?? []) {
+          lookupVisits++
+          // Exact and folded keys were already scored by their own tiers above; the scan reached
+          // Dice only for entries that matched neither.
+          const keys = keysOf(entry)
+          if (keys.sourceKey === text || keys.foldKey === folded) continue
+          const other = profileOf(keys)
+          // Dice is at most 2·min/(sum), so a pair of very different lengths is skipped before the
+          // expensive comparison — the same pre-filter the scan applied.
+          if ((2 * Math.min(profile.total, other.total)) / (profile.total + other.total) < threshold) continue
+          const similarity = diceFromProfiles(profile, other)
+          if (similarity >= threshold) consider(entry, "near", similarity)
+        }
+      }
+    }
   }
   return best
+}
+
+// Best pair for one source line, or null when nothing is close enough for the provider to be spared
+// (or for the user to be offered a suggestion).
+export function lookupTranslation(memory, query = {}, options = {}) {
+  lookupVisits = 0
+  return lookupInIndex(indexFor(memory), query, options)
 }
 
 // Splits a page's boxes into the pairs the memory can apply on its own, the near matches it can
 // offer, and the boxes that still need the provider.
 export function planBoxTranslations(memory, boxes, context = {}, options = {}) {
+  lookupVisits = 0
+  // One index per plan, not per box: every box on a page plans against the same store.
+  const index = indexFor(memory)
   const hits = []
   const suggestions = []
   const pending = []
@@ -362,7 +570,7 @@ export function planBoxTranslations(memory, boxes, context = {}, options = {}) {
     // The memory is keyed on source lines, so a box that already shows its translation is looked
     // up by the line it was translated from.
     const source = normalizeSourceText(sourceTextOf(box))
-    const match = lookupTranslation(memory, { text: source, scope: context.scope, page: context.page, style }, options)
+    const match = lookupInIndex(index, { text: source, scope: context.scope, page: context.page, style }, options)
     if (!match) {
       pending.push(box)
       continue
