@@ -6,6 +6,19 @@ export const meta = {
 }
 
 export const messages = {
+  "model.bar.label": "AIプロバイダー",
+  "model.profile.add": "エンドポイントを追加",
+  "model.profile.edit": "エンドポイントを編集",
+  "model.profile.name": "エンドポイント名",
+  "model.profile.key": "APIキー",
+  "model.profile.save": "保存",
+  "model.profile.delete": "削除",
+  "model.profile.cancel": "キャンセル",
+  "model.profile.invalid": "名前、モデル、HTTPSまたはローカルHTTPのURLを確認してください。名前は重複不可、最大12件です。",
+  "model.profile.sessionOnly": "プロファイルを保存できませんでした。このセッション中のみ使用できます。",
+  "model.profile.keySaved": "APIキーを設定しました。",
+  "model.profile.keyFailed": "キーを保存できなかったか、プロバイダーが変更されました。",
+
   "prod.pages": "同時ページ数",
   "prod.images": "同時画像処理数",
   "prod.interrupted": "中断したリクエストが課金された可能性があります。再送前に利用履歴を確認してください。",

@@ -69,7 +69,7 @@ export function supportsReasoningEffort(provider, model) {
   if (!name) return false
   if (id === "gemini") return /^gemini-(?:2\.5-|3(?:\.\d+)?-)/.test(name)
   if (id === "anthropic") return /^claude-(?:(?:opus|sonnet)-(?:4-[67]|5-5)|fable-5-2)(?:-|$)/.test(name)
-  if (id === "openai-responses") {
+  if (id === "openai-responses" || id === "chatgpt") {
     return /^(?:gpt-[56](?:[.-]|$)|o[134](?:-|$))/.test(name) && !/-chat(?:-|$)|^o1-(?:mini|preview)(?:-|$)/.test(name)
   }
   const openAiReasoning = /^(gpt-5(?:[.-]|$)|o[134](?:-|$))/.test(name) && !name.includes("-chat-latest")

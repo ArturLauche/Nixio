@@ -6,6 +6,19 @@ export const meta = {
 }
 
 export const messages = {
+  "model.bar.label": "AI provider",
+  "model.profile.add": "Add endpoint",
+  "model.profile.edit": "Edit endpoint",
+  "model.profile.name": "Endpoint name",
+  "model.profile.key": "API key",
+  "model.profile.save": "Save",
+  "model.profile.delete": "Delete",
+  "model.profile.cancel": "Cancel",
+  "model.profile.invalid": "Check name, model and HTTPS/local HTTP URL; names must be unique, limit 12.",
+  "model.profile.sessionOnly": "Could not persist profiles; available for this session only.",
+  "model.profile.keySaved": "API key set.",
+  "model.profile.keyFailed": "Key was not saved or the provider changed.",
+
   "prod.pages": "Concurrent pages",
   "prod.images": "Concurrent image jobs",
   "prod.interrupted": "An interrupted request may have been charged. Check usage before sending again.",

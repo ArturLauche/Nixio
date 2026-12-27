@@ -126,6 +126,8 @@ test("supportsReasoningEffort only enables reasoning control for models that tru
   assert.equal(supportsReasoningEffort("openai", "gpt-4o-mini"), false)
   assert.equal(supportsReasoningEffort("anthropic", "claude-sonnet-4-6"), true)
   assert.equal(supportsReasoningEffort("anthropic", "claude-3-haiku-20240307"), false)
+  assert.equal(supportsReasoningEffort("chatgpt", "gpt-6.2-sol"), true)
+  assert.equal(supportsReasoningEffort("chatgpt", "gpt-4o"), false)
 })
 
 test("setupToolManager filters tools, persists optional toggles and budget preset, and locks mandatory tools", () => {

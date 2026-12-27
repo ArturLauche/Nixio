@@ -144,3 +144,7 @@ Renderer chỉ gửi `provider` (`gemini`, `openai`, `anthropic`, `chatgpt`), `o
 ### Mức suy luận trong Agent
 
 Trong **Cài đặt → AI → Model & suy luận**, chọn **Theo model**, **Thấp**, **Vừa** hoặc **Cao**. Harness dùng mức này cho lượt chat và nén lịch sử bằng AI. Gemini áp dụng cấu hình theo model thực sự được gọi, kể cả model tùy chọn và fallback tự động. Model Gemini 3 Pro chỉ có Thấp/Cao nên Vừa dùng Cao. Model OpenAI-compatible có hỗ trợ dùng trường `reasoning_effort` theo nhà cung cấp. Claude tương thích dùng adaptive thinking với `output_config.effort`, còn model suy luận trên luồng ChatGPT dùng `reasoning.effort`. Model không nhận trường effort dùng mức mặc định của provider.
+
+### Chọn nhà cung cấp ngay trong Trợ lý AI (Electron/JS trên main)
+
+Thanh nhà cung cấp trong khung Agent dùng cùng giá trị với Cài đặt, không tạo cấu hình AI thứ hai. Chọn Gemini, OpenAI-compatible, Anthropic hoặc ChatGPT; model và mức suy luận vẫn dùng bộ chọn ở thanh soạn tin (chỉ hiện effort khi model hỗ trợ). Nút + lưu tối đa 12 endpoint OpenAI-compatible, gồm tên, URL và model; nút sửa cho phép lưu cấu hình đang dùng. Khóa API không nằm trong hồ sơ endpoint: ứng dụng desktop chuyển qua luồng kho khóa hiện có, còn trình duyệt chỉ giữ khóa trong phiên. Xóa hồ sơ không xóa khóa đã lưu. Khi storage không ghi được, hồ sơ chỉ có hiệu lực trong phiên và giao diện báo rõ. ChatGPT dùng luồng đăng nhập desktop trong Cài đặt.

@@ -502,9 +502,13 @@ export function setupChat({
     const rawModel = providerId === "openai"
       ? (settings.llmModel || modelSelect?.value || "")
       : (providerModelField()?.value || modelSelect?.value || "")
-    const resolvedModel = (!rawModel || rawModel === "auto")
-      ? (provider?.models?.resolve?.(settings)?.[0] ?? rawModel)
-      : rawModel
+    let resolvedModel = rawModel
+    if (!rawModel || rawModel === "auto") {
+      // A newly selected custom provider can be incomplete until the user enters a model.
+      // Rendering a picker must not throw the request-time validation error.
+      try { resolvedModel = provider?.models?.resolve?.(settings)?.[0] ?? rawModel }
+      catch { composerEffort.hidden = true; return }
+    }
     const supported = supportsReasoningEffort(providerId, resolvedModel)
     composerEffort.hidden = !supported
     if (supported) {

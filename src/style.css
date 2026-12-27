@@ -5628,3 +5628,12 @@ dialog .form-actions:last-child {
   .learning-content { grid-template-columns: 1fr; }
   #learning-list { max-height: 140px; border-inline-end: 0; border-block-end: 1px solid var(--border); }
 }
+
+/* Chat provider controls reuse the existing composer model/effort picker. */
+.chat-provider-bar { flex: 0 0 auto; min-width: 0; padding: 6px 10px; border-bottom: 1px solid var(--border); max-height: 40vh; overflow: auto; }
+.chat-provider-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.chat-provider-row > select { flex: 1 1 120px; min-width: 0; min-height: 28px; font-size: var(--fs-sm); }
+.chat-provider-row > button { min-height: 28px; font-size: var(--fs-sm); }
+.chat-provider-form:not([hidden]) { display: grid; gap: 6px; padding: 6px 0; }
+.chat-provider-form .field { margin: 0; min-width: 0; }
+.chat-provider-form input { width: 100%; box-sizing: border-box; }
