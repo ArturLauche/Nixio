@@ -482,10 +482,16 @@ func runTurn(ctx context.Context, tr stepTransport, exec ToolExecutor, live *dom
 			return result, ErrStaleRun
 		}
 
-		// Atomic budget reservation before provider call (M09)
+		// Build the request spec first so the budget reservation can be sized
+		// to the actual prompt about to be sent, not a flat per-call figure (M09).
+		spec, stream := thread.Request()
+
+		// Atomic budget reservation before provider call (M09). Reserve a realistic
+		// estimate of the prompt tokens (serialized payload bytes / ~4) so the
+		// MaxTotalTokens cap actually bounds spend across multi-step turns.
 		var resv provider.BudgetReservation
 		if cfg.Ledger != nil {
-			r, bErr := cfg.Ledger.Reserve(512)
+			r, bErr := cfg.Ledger.Reserve(spec.EstimatedPromptTokens())
 			if bErr != nil {
 				result.State = StateCapped
 				result.Status = "capped"
@@ -497,7 +503,6 @@ func runTurn(ctx context.Context, tr stepTransport, exec ToolExecutor, live *dom
 		}
 
 		emitState(StateContacting)
-		spec, stream := thread.Request()
 		if stream {
 			emitState(StateStreaming)
 		}
