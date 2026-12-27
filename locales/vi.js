@@ -6,6 +6,19 @@ export const meta = {
 }
 
 export const messages = {
+  "model.bar.label": "Nhà cung cấp AI",
+  "model.profile.add": "Thêm endpoint",
+  "model.profile.edit": "Sửa endpoint",
+  "model.profile.name": "Tên endpoint",
+  "model.profile.key": "Khóa API",
+  "model.profile.save": "Lưu",
+  "model.profile.delete": "Xóa",
+  "model.profile.cancel": "Hủy",
+  "model.profile.invalid": "Kiểm tra tên, model, URL HTTPS hoặc HTTP cục bộ; không trùng tên, tối đa 12 endpoint.",
+  "model.profile.sessionOnly": "Không lưu được cấu hình; chỉ dùng trong phiên này.",
+  "model.profile.keySaved": "Đã đặt khóa API.",
+  "model.profile.keyFailed": "Không lưu được khóa hoặc nhà cung cấp đã đổi.",
+
   "prod.pages": "Số trang đồng thời",
   "prod.images": "Tác vụ ảnh đồng thời",
   "prod.interrupted": "Lượt trước bị gián đoạn và có thể đã phát sinh phí. Kiểm tra lịch sử trước khi gửi lại.",

@@ -85,6 +85,7 @@ import { setupLayers } from "./controllers/layers.js"
 import { setupGestures } from "./controllers/gestures.js"
 import { setupShortcuts } from "./controllers/shortcuts.js"
 import { setupChat } from "./controllers/chat.js"
+import { setupModelBar } from "./controllers/model-bar.js"
 import { setupAgentPreview } from "./controllers/agent-preview.js"
 import { setupUsage } from "./controllers/usage.js"
 import { setupReplay } from "./controllers/replay.js"
@@ -1027,6 +1028,7 @@ function syncProjectActions() {
 }
 
 let chat
+let modelBar = null
 // The settings screen's model catalogue (src/controllers/settings-models.js); the composer reads it
 // through `readModelChoices` once both controllers exist.
 let settingsModels = null
@@ -1045,6 +1047,7 @@ function syncTranslationActions() {
   })
   syncTranslationMemory()
   chat?.refreshModelBadge()
+  modelBar?.refresh()
 }
 
 function syncToolControls() {
@@ -2853,6 +2856,7 @@ refreshLocaleViews = () => {
   dialogs?.refreshStyleGuide?.()
   chat?.refreshWelcome?.()
   settingsModels?.render()
+  modelBar?.refresh()
   localAgentSettings?.render()
   settingsView?.applyFilter()
   onboarding?.renderLocale()
@@ -3350,6 +3354,8 @@ settingsModels = setupSettingsModels({
     chat?.refreshModelBadge()
   },
 })
+
+modelBar = setupModelBar({ byId, t })
 
 // Settings view shell: category tabs, live filter and the About version line. The controls inside
 // stay owned by their own controllers (locale, theme, credentials, model catalogue).
