@@ -12,6 +12,14 @@ import {
 
 export const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
 
+// Assigning width/height reallocates the backing store even when the value is unchanged, which
+// resets the bitmap and all context state. Interactive overlays repaint on every pointermove, so
+// they resize through here and clear explicitly; a real dimension change still resets as before.
+export function syncCanvasSize(canvas, width, height) {
+  if (canvas.width !== width) canvas.width = width
+  if (canvas.height !== height) canvas.height = height
+}
+
 export function makeBox(page, rectangle, text = "Lời thoại mới", font = "Arial") {
   return {
     id: crypto.randomUUID(),

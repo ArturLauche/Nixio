@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { webcrypto } from "node:crypto"
+import { readFile } from "node:fs/promises"
 import test from "node:test"
-import { autoFitBox, drawPage, makeBox, psdTextLayer, scanSourceImage, textOverflows } from "../src/canvas.js"
+import { autoFitBox, drawPage, makeBox, psdTextLayer, scanSourceImage, syncCanvasSize, textOverflows } from "../src/canvas.js"
 import { allFonts, psdFontName, registerFontName } from "../src/fonts.js"
 
 globalThis.crypto ??= webcrypto
@@ -248,4 +249,53 @@ test("psdTextLayer keeps balloon box text editable and independent of the painte
   const layer = psdTextLayer(canvas, box)
   assert.equal(layer.text.text, "Tiếng Việt có dấu")
   assert.equal(layer.text.style.font.name, "ArialMT")
+})
+
+test("syncCanvasSize only assigns the dimensions that actually changed", () => {
+  const assignments = []
+  let width = 1200
+  let height = 800
+  const canvas = {
+    get width() { return width },
+    set width(value) { assignments.push(["width", value]); width = value },
+    get height() { return height },
+    set height(value) { assignments.push(["height", value]); height = value },
+  }
+  syncCanvasSize(canvas, 1200, 800)
+  assert.deepEqual(assignments, [], "repainting at the same size must not reallocate the backing store")
+  syncCanvasSize(canvas, 2400, 800)
+  assert.deepEqual(assignments, [["width", 2400]], "only the changed dimension is assigned")
+  syncCanvasSize(canvas, 2400, 1600)
+  assert.deepEqual(assignments, [["width", 2400], ["height", 1600]])
+  assert.equal(canvas.width, 2400)
+  assert.equal(canvas.height, 1600)
+})
+
+test("a drag repainting one page size never reassigns the overlay canvas dimensions", () => {
+  // Per the HTML spec every width/height assignment reallocates and clears the backing store, so
+  // the old unconditional assignments cost a full natural-resolution realloc on each pointermove.
+  const assignments = []
+  let width = 1
+  let height = 1
+  const canvas = {
+    get width() { return width },
+    set width(value) { assignments.push(["width", value]); width = value },
+    get height() { return height },
+    set height(value) { assignments.push(["height", value]); height = value },
+  }
+  syncCanvasSize(canvas, 4000, 6000)
+  assert.deepEqual(assignments, [["width", 4000], ["height", 6000]], "the first frame sizes the overlay")
+  for (let move = 0; move < 60; move++) syncCanvasSize(canvas, 4000, 6000)
+  assert.equal(assignments.length, 2, "sixty pointermoves at an unchanged size add zero reallocs")
+})
+
+test("interactive cleanup overlays resize through syncCanvasSize and clear each frame explicitly", async () => {
+  const main = await readFile(new URL("../src/main.js", import.meta.url), "utf8")
+  const gestures = await readFile(new URL("../src/controllers/gestures.js", import.meta.url), "utf8")
+  assert.match(gestures, /syncCanvasSize\(canvas, pageCanvas\.width, pageCanvas\.height\)/)
+  assert.doesNotMatch(gestures, /canvas\.width = pageCanvas\.width/)
+  const overlay = main.slice(main.indexOf("function renderCleanupOverlay"))
+  assert.match(overlay, /syncCanvasSize\(canvas, pageCanvas\.width, pageCanvas\.height\)/)
+  assert.match(overlay, /clearRect\(0, 0, canvas\.width, canvas\.height\)/, "the guarded resize needs an explicit per-frame clear")
+  assert.doesNotMatch(overlay, /canvas\.width = pageCanvas\.width/)
 })
