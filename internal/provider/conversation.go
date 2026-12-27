@@ -78,11 +78,43 @@ func (c *Conversation) Request() (RequestSpec, bool) {
 	case ProviderAnthropic:
 		spec.Operation = "messages"
 		payload["max_tokens"] = 4096
-		payload["system"] = c.cfg.System
+		// Prompt caching: the system prompt and tool definitions repeat every agent step, so mark
+		// that static prefix with cache_control breakpoints and repeat steps bill it at cache-read
+		// rates instead of full input price. The system string becomes a one-block array (the only
+		// system form that can carry cache_control) and the breakpoint sits on the last tool,
+		// caching the whole tools list ahead of it. One-shot completions do not use Conversation,
+		// so they never pay the cache-write premium without reading the cache back.
+		if c.cfg.System != "" {
+			payload["system"] = []map[string]any{{"type": "text", "text": c.cfg.System, "cache_control": anthropicCacheControl}}
+		} else {
+			payload["system"] = c.cfg.System
+		}
+		if len(c.tools) != 0 {
+			payload["tools"] = markLastAnthropicTool(c.tools)
+		}
 		payload["messages"] = c.thread
 	}
 	spec.Payload = payload
 	return spec, stream
+}
+
+// anthropicCacheControl is the ephemeral prompt-caching breakpoint Anthropic bills at cache-read
+// rates on repeat prefixes; the 5-minute TTL refreshes on every cache hit.
+var anthropicCacheControl = map[string]any{"type": "ephemeral"}
+
+// markLastAnthropicTool returns a copy of the tool list whose last entry carries the cache_control
+// breakpoint, so the whole static tools prefix ahead of it is cached. The conversation's own slice
+// and maps are never mutated, so repeat Request calls produce the same marked copy.
+func markLastAnthropicTool(tools []map[string]any) []map[string]any {
+	marked := make([]map[string]any, len(tools))
+	copy(marked, tools)
+	last := make(map[string]any, len(tools[len(tools)-1])+1)
+	for key, value := range tools[len(tools)-1] {
+		last[key] = value
+	}
+	last["cache_control"] = anthropicCacheControl
+	marked[len(marked)-1] = last
+	return marked
 }
 
 // AppendAssistant records the provider response before the agent returns its tool results.
