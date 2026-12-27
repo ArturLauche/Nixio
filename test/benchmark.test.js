@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
-import { readFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { spawnSync } from "node:child_process"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -15,13 +15,14 @@ const fixtures = path.join(root, "test/fixtures/comic")
 
 test("comic fixtures preserve artwork and restore annotated clean lettering regions", { skip: !available }, async () => {
   const report = await benchmark()
-  for (const item of report.redraw) {
-    if (item.maxMae !== undefined) assert.ok(item.afterMae <= item.maxMae, JSON.stringify(item))
-    assert.ok(item.backgroundChangeRate <= item.maxBackgroundChangeRate, JSON.stringify(item))
-  }
-  for (const item of report.ocr) {
-    if (!item.unavailable) assert.ok(item.cer <= item.maxCer, JSON.stringify(item))
-  }
+  // The full regression gate (including the conservative maxImprovement rule these inline asserts
+  // used to miss) lives in benchmarkRegressions. CI used to pay for benchmark() a second time via
+  // `npm run benchmark` just to reach that gate and write the artifact, so the test now owns both.
+  const failures = benchmarkRegressions(report)
+  assert.equal(failures.length, 0, failures.join("\n"))
+  const target = path.join(root, "artifacts", "benchmark.json")
+  await mkdir(path.dirname(target), { recursive: true })
+  await writeFile(target, JSON.stringify(report, null, 2) + "\n")
 })
 
 test("the ground-truth manifest covers screentone and gradient with explained thresholds", async () => {
