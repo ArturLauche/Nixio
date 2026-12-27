@@ -10,6 +10,7 @@ import {
   responsesTools,
   toAnthropicRequest,
   toResponsesRequest,
+  withAnthropicPromptCache,
 } from "../src/provider-formats.js"
 
 const thread = [
@@ -145,4 +146,24 @@ test("the Responses decoder only succeeds on response.completed and keeps failur
   const limited = createResponsesStreamDecoder()
   limited.push({ type: "response.failed", response: { error: { code: "subscription_sharing_usage_limit_exceeded" } } })
   assert.deepEqual(limited.result().failure, { code: "subscription_sharing_usage_limit_exceeded" })
+})
+
+test("withAnthropicPromptCache marks only the static prefix and never mutates its input", () => {
+  assert.deepEqual(withAnthropicPromptCache(), {})
+  assert.deepEqual(withAnthropicPromptCache({ system: "Hệ thống" }), {
+    system: [{ type: "text", text: "Hệ thống", cache_control: { type: "ephemeral" } }],
+  })
+  const tools = anthropicTools([
+    { name: "a", description: "A", parameters: { type: "object" } },
+    { name: "b", description: "B", parameters: { type: "object" } },
+  ])
+  const marked = withAnthropicPromptCache({ tools })
+  assert.equal(marked.tools.length, 2)
+  assert.equal(marked.tools[0].cache_control, undefined, "only the last tool carries the breakpoint")
+  assert.deepEqual(marked.tools[1].cache_control, { type: "ephemeral" })
+  assert.equal(tools[1].cache_control, undefined, "the caller's tools array is not mutated")
+  const both = withAnthropicPromptCache({ system: "S", tools })
+  assert.ok(Array.isArray(both.system))
+  assert.equal(both.tools.length, 2)
+  assert.deepEqual(withAnthropicPromptCache({ tools: [] }), {}, "no tools means no tools key")
 })

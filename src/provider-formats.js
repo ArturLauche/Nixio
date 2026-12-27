@@ -98,6 +98,23 @@ export function anthropicTools(toolDefs) {
   }))
 }
 
+// Anthropic prompt caching marks the static prefix of a request with cache_control breakpoints so
+// repeat turns bill the unchanged prefix at cache-read rates instead of full input price. The
+// system string becomes a one-block array (the only system form that can carry cache_control) and
+// the breakpoint on the last tool caches the whole tools list ahead of it. Only the agent step uses
+// this: its system prompt and tool definitions repeat every step, while a one-shot completion would
+// pay the cache-write premium without ever reading the cache back.
+export const ANTHROPIC_PROMPT_CACHE = Object.freeze({ type: "ephemeral" })
+
+export function withAnthropicPromptCache({ system = "", tools = [] } = {}) {
+  return {
+    ...(system ? { system: [{ type: "text", text: system, cache_control: ANTHROPIC_PROMPT_CACHE }] } : {}),
+    ...(tools.length
+      ? { tools: tools.map((tool, index) => (index === tools.length - 1 ? { ...tool, cache_control: ANTHROPIC_PROMPT_CACHE } : tool)) }
+      : {}),
+  }
+}
+
 function responsesUserContent(content) {
   if (typeof content === "string") return content ? [{ type: "input_text", text: content }] : []
   if (!Array.isArray(content)) return []
