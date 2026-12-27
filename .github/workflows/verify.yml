@@ -64,7 +64,6 @@ jobs:
       - name: Verify OCR dependencies
         shell: bash
         run: tesseract --list-langs | tee ocr-languages.txt && grep -q '^eng' ocr-languages.txt
-      - run: npm run benchmark -- --output artifacts/benchmark.json
       - name: Compare visual baselines
         if: runner.os == 'Linux'
         run: npm run test:visual
