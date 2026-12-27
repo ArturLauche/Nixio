@@ -49,7 +49,9 @@ export function buildOcrReviewLedger(pages = [], {
   const glossaryGraph = glossary ? parseTerminologyGraph(String(glossary)) : null
   const activeFilter = OCR_REVIEW_FILTERS.includes(filter) ? filter : "all"
 
+  const cap = Math.max(1, Math.min(200, Math.trunc(limit) || 100))
   const entries = []
+  let total = 0
   let totalBoxes = 0
   let lowCount = 0
   let unknownCount = 0
@@ -94,6 +96,10 @@ export function buildOcrReviewLedger(pages = [], {
       if (activeFilter === "unknown" && bucket !== "unknown") continue
       if (activeFilter === "missing-order" && !missingOrder) continue
 
+      total++
+      // Rows past the cap still count toward the totals, but their suggestions are never
+      // displayed, so resolving terms for them would burn a full glossary pass per hidden row.
+      if (entries.length >= cap) continue
       entries.push({
         pageId: page.id,
         pageIndex: pIdx + 1,
@@ -112,19 +118,18 @@ export function buildOcrReviewLedger(pages = [], {
     }
   }
 
-  const cap = Math.max(1, Math.min(200, Math.trunc(limit) || 100))
   return {
     filter: activeFilter,
     lowThreshold,
     counts: {
-      total: entries.length,
+      total,
       totalBoxes,
       lowConfidence: lowCount,
       unknownConfidence: unknownCount,
       missingOrder: missingOrderCount,
     },
-    truncated: entries.length > cap,
-    items: entries.slice(0, cap),
+    truncated: total > cap,
+    items: entries,
   }
 }
 

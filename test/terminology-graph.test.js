@@ -309,3 +309,29 @@ test("update_glossary stores the graph and query_terminology reads it back with 
   assert.equal(empty.ok, false)
   assert.match(empty.error, /Danh sách thuật ngữ rỗng/)
 })
+
+test("resolveTerms folds the line once per call instead of once per term surface", () => {
+  const glossary = Array.from(
+    { length: 40 },
+    (_, i) => `thuat ngu ${i} = bản dịch ${i}\n@alias biệt danh ${i}\n@variant biến thể ${i}`,
+  ).join("\n")
+  const graph = parseTerminologyGraph(glossary)
+  const line = "dòng thoại nhắc thuat ngu 1 và biệt danh 2 cùng biến thể 3 trong câu"
+
+  // Folding normalises the line one character at a time, while surface keys are normalised as
+  // whole strings, so counting single-character normalize calls isolates line folding from needle
+  // preparation: one fold per call means exactly line.length such calls, however many surfaces
+  // the glossary carries. Rebuilding the fold per surface multiplies this by the surface count.
+  const original = String.prototype.normalize
+  let singleCharCalls = 0
+  String.prototype.normalize = function (...args) {
+    if (this.length === 1) singleCharCalls++
+    return original.apply(this, args)
+  }
+  try {
+    resolveTerms(graph, line)
+  } finally {
+    String.prototype.normalize = original
+  }
+  assert.equal(singleCharCalls, line.length)
+})
