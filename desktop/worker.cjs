@@ -12,6 +12,12 @@ class TextureWorker {
     return this.executable !== null
   }
 
+  // The task queue reuses one worker across jobs. A closed worker refuses every later call, so the
+  // queue must replace it; a stopped child respawns on the next request and stays reusable.
+  get reusable() {
+    return this.available
+  }
+
   redraw(sample) {
     const { width, height, inner, pixels } = sample ?? {}
     if (!this.executable || this.queued >= 8 || !validInput(width, height, inner, pixels)) return null

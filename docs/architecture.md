@@ -43,7 +43,7 @@ flowchart LR
     subgraph Workers["Worker C# (KhungThoai.Redraw --rpc)"]
         IW["imageWorker (persistent)"]
         FW["file worker (persistent)"]
-        TW["task worker (isolated / job)"]
+        TW["task worker (isolated, persistent)"]
     end
 
     UI --> Bridge --> Trusted --> Allow
@@ -55,7 +55,7 @@ flowchart LR
 
 - Bản **Web** không có `desktop` (`src/native.js` đọc `globalThis.khungThoaiDesktop`): mọi thao tác ảnh chạy trên Canvas 2D / Web Worker (`src/image-worker.js`), lưu phiên vào IndexedDB, xuất qua JSZip/ag-psd.
 - Bản **Desktop** dùng chung renderer đó; `preload.cjs` expose đúng một object `khungThoaiDesktop` với danh sách hàm cố định.
-- Main process spawn tối đa ba vai trò worker từ cùng một executable: `worker` (file), `imageWorker` (pixel) và một worker isolated mới cho mỗi tác vụ trong `TaskQueue` — [desktop/main.cjs](../desktop/main.cjs), [desktop/task-queue.cjs](../desktop/task-queue.cjs).
+- Main process spawn tối đa ba vai trò worker từ cùng một executable: `worker` (file), `imageWorker` (pixel) và một worker isolated persistent dùng chung cho mọi tác vụ trong `TaskQueue` — [desktop/main.cjs](../desktop/main.cjs), [desktop/task-queue.cjs](../desktop/task-queue.cjs).
 
 ### 1.1 Workspace manga, Harness và thuật toán ảnh
 
@@ -185,16 +185,16 @@ Khi thêm trường, operation hay định dạng mới, thiết kế để bả
 
 ### 4.1 Tác vụ nền (TaskQueue)
 
-Chỉ `ocr`, `preprocess`, `png`, `qa_pixel_metrics`, `image_diff`, `region_analysis` đi qua hàng đợi khi renderer truyền `taskId` ([desktop/main.cjs:203](../desktop/main.cjs)); mỗi job chạy trên một worker isolated riêng, bị kill cả cây tiến trình khi hủy ([desktop/task-queue.cjs:52-63](../desktop/task-queue.cjs), [desktop/native-worker.cjs:125-141](../desktop/native-worker.cjs)).
+Chỉ `ocr`, `preprocess`, `png`, `qa_pixel_metrics`, `image_diff`, `region_analysis` đi qua hàng đợi khi renderer truyền `taskId` ([desktop/main.cjs:203](../desktop/main.cjs)); mọi job dùng chung **một worker isolated persistent**, tạo lazy ở job đầu tiên và đóng trong `close()` ([desktop/task-queue.cjs:30-58](../desktop/task-queue.cjs)).
 
 ```mermaid
 stateDiagram-v2
     [*] --> queued: submit(id, op, options, data)
-    queued --> running: drain() tạo isolated worker
+    queued --> running: drain() dùng worker persistent (tạo nếu chưa có)
     queued --> cancelled: cancel(id) khi chưa chạy
     running --> done: worker.call resolve
     running --> error: worker.call reject / timeout / crash
-    running --> cancelled: cancel(id) → kill process tree
+    running --> cancelled: cancel(id) đánh dấu; reject khi call kết thúc
     done --> [*]
     error --> [*]
     cancelled --> [*]
@@ -202,7 +202,9 @@ stateDiagram-v2
 
 - `id` phải khớp `/^[a-zA-Z0-9-]{1,80}$/`, không trùng, tối đa 16 job trong `jobs` ([desktop/task-queue.cjs:11-14](../desktop/task-queue.cjs)).
 - Mỗi chuyển trạng thái `emit` một update `{id, operation, state, progress, stage}` về renderer qua `khung-thoai:task`; `progress` bị kẹp đơn điệu trong `[0,100]`. Renderer giữ 10 tác vụ gần nhất và chỉ hiện nút Hủy ở `queued`/`running` ([src/controllers/tasks.js](../src/controllers/tasks.js)).
-- `close()` (will-quit, điều hướng main frame) hủy toàn bộ job; `did-start-navigation` cũng đóng queue và `cancelAll()` các phiên file ([desktop/main.cjs:72](../desktop/main.cjs)).
+- Worker persistent được tái sử dụng giữa các job nên mỗi batch không còn trả cold start .NET + handshake KTR1 cho từng operation. Worker không còn phục vụ được (`reusable === false`: đã `close()` hoặc nhiễm `protocolError`, [desktop/worker.cjs:17](../desktop/worker.cjs), [desktop/native-worker.cjs:73](../desktop/native-worker.cjs)) bị đóng và thay bằng worker mới ở job kế tiếp; job vừa lỗi **không** được retry ([desktop/task-queue.cjs:39-43](../desktop/task-queue.cjs)).
+- Hủy job đang chạy chỉ đánh dấu `cancelled` ([desktop/task-queue.cjs:60-75](../desktop/task-queue.cjs)): KTR1 là request/response nghiêm ngặt nên abort giữa call sẽ kill process dùng chung và các job đang chờ lại trả cold start; job reject `Đã hủy tác vụ.` khi call kết thúc, renderer hiển thị trạng thái đang hủy trong lúc chờ ([src/controllers/tasks.js](../src/controllers/tasks.js)).
+- `close()` (will-quit, điều hướng main frame) hủy toàn bộ job **và đóng worker persistent**; `did-start-navigation` cũng đóng queue và `cancelAll()` các phiên file ([desktop/main.cjs:72](../desktop/main.cjs)).
 
 ### 4.2 Phiên ghi / đọc / xuất file (ProjectFiles + ProjectStorage)
 

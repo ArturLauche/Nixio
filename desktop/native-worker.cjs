@@ -68,6 +68,12 @@ class NativeWorker extends TextureWorker {
     }
   }
 
+  // A protocol mismatch poisons every later call on this worker even while the process stays
+  // alive for its file handles, so the queue must drop it instead of reusing it.
+  get reusable() {
+    return this.available && this.protocolError === null
+  }
+
   call(operation, options = {}, data = new Uint8Array(), onProgress) {
     if (!this.available) return Promise.reject(new Error("Chưa biên dịch worker C#. Chạy npm run desktop:native."))
     // An incompatible worker may still be running for its file handles, so later requests fail on the
