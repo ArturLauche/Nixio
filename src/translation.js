@@ -24,13 +24,15 @@ export function remainingTranslations(pages, settings) {
   return first < 0 ? [] : pages.slice(first)
 }
 
-export function translationLabel(page, settings) {
+export function translationLabel(page, settings, signature) {
   const job = page.translationJob
   if (!job) return "Chưa dịch"
   if (job.state === "running") return "Đang xử lý"
   if (job.state === "error") return "Lỗi · " + job.error
   if (job.state === "pending") return "Chờ xử lý"
-  if (job.signature !== translationSignature(settings)) return "Thiết lập đã đổi"
+  // Callers that render many pages hoist one signature per pass; the fallback keeps the
+  // per-call behaviour (and its laziness: non-done jobs never stringify the glossary).
+  if (job.signature !== (signature ?? translationSignature(settings))) return "Thiết lập đã đổi"
   return job.kind === "align" ? "Đã ghép kịch bản" : "Đã dịch"
 }
 
