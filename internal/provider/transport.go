@@ -569,6 +569,22 @@ func (t *Transport) build(spec RequestSpec) (builtRequest, error) {
 	}
 }
 
+// maxRetriesOverrideKey carries a per-call retry cap on the context so a flow
+// with its own retry loop can stop the transport from multiplying attempts.
+// It rides on the context instead of mutating Transport.MaxRetries, which is
+// shared across flows and would race with concurrent runs.
+type maxRetriesOverrideKey struct{}
+
+// WithMaxRetries returns a context that caps transport-level 429/503 retries for
+// this call chain at n extra attempts (0 means exactly one wire request per
+// call). Call chains without the override keep Transport.MaxRetries behavior.
+func WithMaxRetries(ctx context.Context, n int) context.Context {
+	if n < 0 {
+		n = 0
+	}
+	return context.WithValue(ctx, maxRetriesOverrideKey{}, n)
+}
+
 // ExecuteJSON sends a non-streaming request with 429/503 retries and strict secret redaction on any error/response.
 func (t *Transport) ExecuteJSON(ctx context.Context, spec RequestSpec) ([]byte, error) {
 	built, err := t.build(spec)
@@ -577,6 +593,9 @@ func (t *Transport) ExecuteJSON(ctx context.Context, spec RequestSpec) ([]byte, 
 	}
 	secrets := []string{built.Secret}
 	attempts := t.MaxRetries + 1
+	if override, ok := ctx.Value(maxRetriesOverrideKey{}).(int); ok {
+		attempts = override + 1
+	}
 	if attempts < 1 {
 		attempts = 1
 	}

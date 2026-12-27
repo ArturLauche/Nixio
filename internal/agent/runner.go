@@ -722,24 +722,47 @@ type TranslateBoxInput struct {
 	Text string `json:"text"`
 }
 
+// translateRetryFeedbackFormat appends the rejection reason to a retried
+// translation prompt so the next billed attempt differs from the failed one
+// instead of blindly resending identical bytes. It stays in the same English
+// instruction style as the base prompt.
+const translateRetryFeedbackFormat = "\n[Retry %d/%d] An earlier reply was rejected: %s. Respond with strict JSON only, exactly {\"lines\":[{\"id\":\"...\",\"text\":\"...\"}]} with every requested id appearing exactly once."
+
 func RunTranslateBoxes(ctx context.Context, tr *provider.Transport, prov provider.ProviderID, model, endpoint, effort, glossary string, boxes []TranslateBoxInput, ledger *provider.TokenLedger) (map[string]string, int, error) {
 	if tr == nil {
 		return nil, 0, errors.New("ERR_PROVIDER_UNCONFIGURED")
 	}
+	// Cap total wire attempts for this flow at maxAttempts: the retry loop below
+	// already re-issues requests, so transport-level 429/503 retries must not
+	// multiply each runner attempt into MaxRetries+1 billed wire requests (worst
+	// case was 3 runner attempts x 3 transport attempts = 9 requests per batch).
+	// The override rides on the context, leaving the shared Transport untouched
+	// for other flows and avoiding a data race on tr.MaxRetries.
+	ctx = provider.WithMaxRetries(ctx, 0)
 	expectedIDs := make(map[string]bool, len(boxes))
 	var boxLines []string
 	for _, b := range boxes {
 		expectedIDs[strings.ToLower(b.ID)] = true
 		boxLines = append(boxLines, fmt.Sprintf("%s: %s", b.ID, b.Text))
 	}
-	prompt := "Translate dialogue lines to JSON {\"lines\":[{\"id\":\"...\",\"text\":\"...\"}]}.\n" + strings.Join(boxLines, "\n")
+	basePrompt := "Translate dialogue lines to JSON {\"lines\":[{\"id\":\"...\",\"text\":\"...\"}]}.\n" + strings.Join(boxLines, "\n")
 	if strings.TrimSpace(glossary) != "" {
-		prompt += "\nGlossary:\n" + glossary
+		basePrompt += "\nGlossary:\n" + glossary
 	}
 
 	const maxAttempts = 3
 	var lastErr error
+	// lastContentErr is set only by content/parse failures; a transport failure
+	// never produced a reply, so resending the same prompt there is correct.
+	var lastContentErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		prompt := basePrompt
+		if lastContentErr != nil {
+			// Blind identical-prompt retries tend to reproduce the same malformed
+			// output and every attempt is billed, so tell the model what was
+			// rejected; the attempt counter keeps repeated failures distinct too.
+			prompt += fmt.Sprintf(translateRetryFeedbackFormat, attempt, maxAttempts, lastContentErr.Error())
+		}
 		var spec provider.RequestSpec
 		if prov == provider.ProviderOpenAI {
 			spec = provider.RequestSpec{
@@ -773,11 +796,13 @@ func RunTranslateBoxes(ctx context.Context, tr *provider.Transport, prov provide
 		obj, err := ExtractJSONObject(step.Text)
 		if err != nil {
 			lastErr = err
+			lastContentErr = err
 			continue
 		}
 		lines, ok := obj["lines"].([]any)
 		if !ok {
 			lastErr = errors.New("INVALID_LINES_ARRAY")
+			lastContentErr = lastErr
 			continue
 		}
 		got := make(map[string]string, len(boxes))
@@ -803,6 +828,7 @@ func RunTranslateBoxes(ctx context.Context, tr *provider.Transport, prov provide
 		}
 		if dupOrBad || len(got) != len(expectedIDs) {
 			lastErr = errors.New("thiếu hoặc trùng mã thoại trong kết quả dịch")
+			lastContentErr = lastErr
 			continue
 		}
 		out := make(map[string]string, len(boxes))
