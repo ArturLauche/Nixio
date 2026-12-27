@@ -199,7 +199,10 @@ function buildGraph(rawTerms, problems) {
   const used = new Set()
   for (const term of terms) term.id = uniqueId(term.source, used)
   resolveRelations(terms, problems)
-  return { terms, problems }
+  // The id index is derived once, here: a graph is an immutable value object once built, so
+  // every resolver and summary reuses this map instead of rebuilding it per call.
+  const byId = new Map(terms.map((term) => [term.id, term]))
+  return { terms, problems, byId }
 }
 
 export function parseTerminologyGraph(glossaryText) {
@@ -256,7 +259,6 @@ export function termRenderings(term) {
 
 export function termSummary(term, graph) {
   if (!term) return null
-  const byId = new Map((graph?.terms ?? []).map((item) => [item.id, item]))
   return {
     id: term.id,
     source: term.source,
@@ -267,12 +269,18 @@ export function termSummary(term, graph) {
     translate: term.translate,
     preferred: [...term.preferred],
     forbidden: [...term.forbidden],
-    relations: relationsOf(term, byId),
+    relations: relationsOf(term, byIdOf(graph)),
   }
 }
 
-// Relation ids become the source strings the prompt shows. The index is passed in so a caller that
-// resolves many terms at once builds it once instead of once per term.
+// The id index ships with the graph (built once in buildGraph); a hand-rolled graph object
+// without it still resolves, it just pays the build per call.
+function byIdOf(graph) {
+  return graph?.byId ?? new Map((graph?.terms ?? []).map((term) => [term.id, term]))
+}
+
+// Relation ids become the source strings the prompt shows. The index comes from the graph, so
+// resolving many terms never rebuilds it.
 function relationsOf(term, byId) {
   return Object.fromEntries(
     relationTypes.map((type) => [type, term.relations[type].map((id) => byId.get(id)?.source).filter(Boolean)]),
@@ -292,10 +300,10 @@ function foldedIndex(text) {
   return { folded, origin }
 }
 
-function locateSurface(text, surface) {
+function locateSurface(text, surface, lineFold) {
   const needle = keyOf(surface)
   if (!needle) return { index: -1, matched: "" }
-  const { folded, origin } = foldedIndex(text)
+  const { folded, origin } = lineFold
   const wholeWord = /^[a-z0-9][a-z0-9 ._-]*$/.test(needle)
   for (let from = 0; from <= folded.length - needle.length; from++) {
     if (!folded.startsWith(needle, from)) continue
@@ -324,7 +332,7 @@ function matchReason(term, kind, matched) {
   return `"${matched}" là dạng bị cấm; phải dùng "${term.target}".`
 }
 
-function bestMatch(term, text, targetSide) {
+function bestMatch(term, text, targetSide, lineFold) {
   const renderings = termRenderings(term)
   const candidates = [
     { kind: "source", surfaces: [term.source] },
@@ -340,7 +348,7 @@ function bestMatch(term, text, targetSide) {
   const found = []
   for (const candidate of candidates) {
     for (const surface of candidate.surfaces) {
-      const hit = locateSurface(text, surface)
+      const hit = locateSurface(text, surface, lineFold)
       if (hit.index < 0) continue
       found.push({ kind: candidate.kind, index: hit.index, matched: hit.matched || surface, length: keyOf(surface).length })
     }
@@ -371,16 +379,18 @@ export function resolveTerms(graph, line, { sourceLanguage = "", targetLanguage 
   if (!text.trim()) return []
   const targetSide = !sourceLanguage || !targetLanguage || sourceLanguage !== targetLanguage
   const terms = graph?.terms ?? []
-  // Built once per line and handed to every hit: `resolveTerms` runs for each script line, so a
-  // per-hit index turned a large glossary into a per-hit rebuild of the whole map.
-  const byId = new Map(terms.map((term) => [term.id, term]))
+  const byId = byIdOf(graph)
+  // The folded line is built once per call and threaded through every surface lookup: folding
+  // re-normalises the whole line character by character, so rebuilding it per surface turned a
+  // large glossary into a per-surface rebuild of the line index.
+  const lineFold = foldedIndex(text)
   const hits = []
   for (const term of terms) {
-    const best = bestMatch(term, text, targetSide)
+    const best = bestMatch(term, text, targetSide, lineFold)
     if (!best) continue
     const renderings = termRenderings(term)
     const rendered = best.kind === "source" || best.kind === "alias"
-      ? renderings.accepted.some((rendering) => locateSurface(text, rendering).index >= 0)
+      ? renderings.accepted.some((rendering) => locateSurface(text, rendering, lineFold).index >= 0)
       : true
     hits.push({
       id: term.id,
@@ -412,7 +422,7 @@ export function resolveTerms(graph, line, { sourceLanguage = "", targetLanguage 
 
 export function formatTerminologyGraph(graph) {
   const terms = graph?.terms ?? []
-  const byId = new Map(terms.map((term) => [term.id, term]))
+  const byId = byIdOf(graph)
   const lines = []
   for (const term of terms) {
     lines.push(`${term.source} = ${term.target}`)
@@ -457,7 +467,7 @@ export function migrateGlossaryText(glossaryText) {
 }
 
 function graphToRaw(graph) {
-  const byId = new Map((graph?.terms ?? []).map((term) => [term.id, term]))
+  const byId = byIdOf(graph)
   return (graph?.terms ?? []).map((term) => ({
     source: term.source,
     target: term.target,
