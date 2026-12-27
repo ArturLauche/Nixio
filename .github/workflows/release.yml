@@ -68,9 +68,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.nuget/packages
-          key: ${{ runner.os }}-nuget-${{ hashFiles('native/packages.lock.json', 'global.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-nuget-${{ hashFiles('native/packages.lock.json', 'global.json') }}
           restore-keys: |
-            ${{ runner.os }}-nuget-
+            ${{ runner.os }}-${{ runner.arch }}-nuget-
       - name: Install Linux OCR, desktop, and packaging tools
         run: |
           sudo apt-get update
@@ -110,9 +110,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.nuget/packages
-          key: ${{ runner.os }}-nuget-${{ hashFiles('native/packages.lock.json', 'global.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-nuget-${{ hashFiles('native/packages.lock.json', 'global.json') }}
           restore-keys: |
-            ${{ runner.os }}-nuget-
+            ${{ runner.os }}-${{ runner.arch }}-nuget-
       - name: Install Windows OCR and Inno Setup
         shell: pwsh
         run: |
@@ -164,9 +164,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.nuget/packages
-          key: ${{ runner.os }}-nuget-${{ hashFiles('native/packages.lock.json', 'global.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-nuget-${{ hashFiles('native/packages.lock.json', 'global.json') }}
           restore-keys: |
-            ${{ runner.os }}-nuget-
+            ${{ runner.os }}-${{ runner.arch }}-nuget-
       - name: Install macOS OCR
         run: brew install tesseract tesseract-lang
       - run: npm ci
@@ -229,9 +229,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.nuget/packages
-          key: ${{ runner.os }}-nuget-${{ hashFiles('native/packages.lock.json', 'global.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-nuget-${{ hashFiles('native/packages.lock.json', 'global.json') }}
           restore-keys: |
-            ${{ runner.os }}-nuget-
+            ${{ runner.os }}-${{ runner.arch }}-nuget-
       - name: Install Linux packaging tools
         run: |
           sudo apt-get update
