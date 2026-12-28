@@ -2,40 +2,26 @@
 
 Tài liệu này mô tả cả hai đường chạy đang tồn tại song song trong giai đoạn chuyển đổi:
 
-- **Đường chạy mục tiêu Go-first native (nhánh `refactor/go-native-desktop`, đang phát triển):** ứng dụng desktop Go + Gio (`cmd/nixio`, `internal/*`) nói chuyện trực tiếp với worker C#/.NET 10 (`KhungThoai.Redraw --rpc`) qua KTR1 v1 — không có Chromium, WebView, Electron hay máy chủ HTTP cục bộ. Quyết định kiến trúc chi tiết nằm ở [ADR-001](adr/001-go-native-desktop-architecture.md).
-- **Đường chạy ổn định/kế thừa Electron + Web (`v1.4.4` và parity trước cutover):** giữ nguyên ở Mục 1 trở đi cho đến khi hoàn tất toàn bộ tiêu chí cutover (xem [feature-status.md](feature-status.md)).
+- **Go-native thử nghiệm trên `main`.** `cmd/nixio` chạy Gio và gọi worker C#/.NET 10 qua KTR1 v1. Ứng dụng Go dùng cửa sổ native và worker con qua stdin/stdout.
+- **Electron và Web.** Electron v1.4.4 là bản phát hành ổn định. Các đường chạy legacy tiếp tục làm mốc đối chiếu tương thích.
 
-Phần mô tả giao thức khung chi tiết từng operation nằm ở [native/README.md](../native/README.md#protocol); hướng dẫn thêm operation mới nằm ở [Extending the worker](../native/README.md#extending-the-worker).
+## 0. Kiến trúc Go-native
 
-## 0. Kiến trúc Go-first Native Desktop (đang chuyển đổi)
+Mọi thay đổi kiến trúc phải cẩn thận theo [AGENTS.md §3.1](../AGENTS.md): không chỉ cần chạy được, mà phải tính tới mở rộng sau này, tương thích và di trú dữ liệu cũ, lỗi/hủy, cả hai đường chạy và hiệu năng khi dữ liệu lớn. Đổi hợp đồng phải ghi cách di trú và rollback.
 
-```mermaid
-flowchart LR
-    subgraph GoApp["Go Native Desktop (cmd/nixio — Gio v0.10.3)"]
-        UI["internal/ui<br/>Canvas, Inspector, Review, i18n"]
-        Doc["internal/document<br/>Single-writer Engine, Undo/Redo"]
-        Dom["internal/domain<br/>Schema v1–v6, Script Sync, QA, E01/N02"]
-        Store["internal/storage<br/>Atomic .khungthoai, Recovery, PNG/ZIP"]
-        Jobs["internal/jobs<br/>Bounded Priority Scheduler"]
-        AI["internal/agent + internal/provider<br/>Harness v3 (75 tools), SSRF-safe HTTP, SecretVault"]
-        Upd["internal/update<br/>Ed25519 Verifier + Rollback Marker"]
-        Bridge["internal/imagebridge<br/>KTR1 v1 Framed RPC Client"]
-    end
+Nixio dùng một `go.mod` và một Engine giữ quyền ghi tài liệu. Gio gửi intent đến appcore. Engine thực hiện lệnh và lịch sử qua kiểm tra generation/revision. Render nhận dữ liệu đã chụp, dùng cảnh chung cho preview và PNG. Storage xác minh và ghi tệp nguyên tử. Jobs quản lý hàng đợi, còn imagebridge quản lý tiến trình KTR1. Xem [operation KTR1](../native/README.md#protocol).
 
-    subgraph Worker["Worker C#/.NET 10 (KhungThoai.Redraw --rpc)"]
-        Pix["PatchMatch, Poisson, CleanRaw, Tone,<br/>SpatialFilter, Webtoon, Bubbles, OCR"]
-    end
+Harness **v4** có Supervisor, DAG, ranh giới quyền theo vai trò và review theo patch. Agent thao tác trên bản nháp. Bản áp dụng được kiểm tra phạm vi và xung đột qua Engine. Provider giữ transport và key vault. Updater giữ trạng thái stage/rollback riêng và xác minh manifest đã ký. Xem [runtime](agent-runtime.md) và [ADR-002](adr/002-multi-agent-orchestrator-permissions.md).
 
-    UI --> Doc --> Dom
-    Doc --> Store
-    UI --> Jobs --> Bridge -->|"stdin/stdout KTR1 v1"| Pix
-    UI --> AI
-    UI --> Upd
+Đọc [bản đồ module](architecture/module-map.md), [quyết định ranh giới Go](adr/003-native-module-boundaries.md) và [sổ hợp đồng](architecture/compatibility.md) trước khi sửa. Chạy từ gốc kho:
+
+```sh
+go run ./cmd/archguard check
+go run ./cmd/archguard graph
+go run ./cmd/archguard impact -base origin/main
 ```
 
-- **Vòng đời dữ liệu:** `internal/document.Engine` giữ quyền ghi đơn luồng (single-writer) với lịch sử Undo/Redo 40 bước dùng chung `ImageBytes` bất biến; `internal/storage` đọc lazy theo offset và ghi nguyên tử (`temp` + `fsync` + `rename` + `.bak`, từ chối symlink), quản lý danh mục phục hồi riêng (`RecoveryCatalog`) và xuất PNG/ZIP tất định (`1980-01-01`). Xuất PSD có lớp chữ trả lỗi tường minh `ErrPSDNotSupportedYet` thay vì âm thầm rasterize.
-- **Ranh giới bảo mật & quyền:** `internal/provider.SecretVault` không lưu văn bản thuần nếu thiếu kho bảo mật hệ điều hành, lọc rò rỉ khóa ở nhiều dạng mã hóa, và chỉ cho phép kết nối tới endpoint đã chuẩn hóa + kiểm tra SSRF/DNS pinning. `internal/agent` chạy Harness v3 trên bản nháp tách biệt, kiểm tra xung đột trước khi áp dụng một bước Undo duy nhất kèm `UndoToken`. `internal/update` xác minh khóa công khai `desktop/release-key.pub` (Ed25519), allowlist host GitHub và chống hạ cấp SemVer.
-- **Build & đóng gói:** `go build ./cmd/nixio` tạo nhị phân desktop liên kết thư viện đồ họa/cửa sổ hệ thống (X11/Wayland/EGL trên Linux); `scripts/package-go-native.sh` đóng gói nhị phân Go cùng `native-worker/KhungThoai.Redraw` vào gói `.tar.gz` tất định (`SOURCE_DATE_EPOCH`). Đường chạy Electron ở Mục 1 vẫn được duy trì cho bản phát hành ổn định `v1.4.4` và kiểm thử đối chiếu parity cho tới khi hoàn tất cutover.
+Đóng gói Go trên Linux bằng `scripts/package-go-native.sh`. Bản dựng gồm binary Gio và worker. Xem [trạng thái nền tảng](feature-status.md).
 
 ## 1. Sơ đồ tiến trình (Electron / Web kế thừa & v1.4.4)
 
@@ -57,7 +43,7 @@ flowchart LR
     subgraph Workers["Worker C# (KhungThoai.Redraw --rpc)"]
         IW["imageWorker (persistent)"]
         FW["file worker (persistent)"]
-        TW["task worker (isolated / job)"]
+        TW["task worker (isolated, persistent)"]
     end
 
     UI --> Bridge --> Trusted --> Allow
@@ -69,7 +55,7 @@ flowchart LR
 
 - Bản **Web** không có `desktop` (`src/native.js` đọc `globalThis.khungThoaiDesktop`): mọi thao tác ảnh chạy trên Canvas 2D / Web Worker (`src/image-worker.js`), lưu phiên vào IndexedDB, xuất qua JSZip/ag-psd.
 - Bản **Desktop** dùng chung renderer đó; `preload.cjs` expose đúng một object `khungThoaiDesktop` với danh sách hàm cố định.
-- Main process spawn tối đa ba vai trò worker từ cùng một executable: `worker` (file), `imageWorker` (pixel) và một worker isolated mới cho mỗi tác vụ trong `TaskQueue` — [desktop/main.cjs](../desktop/main.cjs), [desktop/task-queue.cjs](../desktop/task-queue.cjs).
+- Main process spawn tối đa ba vai trò worker từ cùng một executable: `worker` (file), `imageWorker` (pixel) và một worker isolated persistent dùng chung cho mọi tác vụ trong `TaskQueue` — [desktop/main.cjs](../desktop/main.cjs), [desktop/task-queue.cjs](../desktop/task-queue.cjs).
 
 ### 1.1 Workspace manga, Harness và thuật toán ảnh
 
@@ -188,6 +174,8 @@ Quy tắc đã kiểm chứng trong mã:
 
 ## 3. Quy tắc phiên bản
 
+Khi thêm trường, operation hay định dạng mới, thiết kế để bản tương lai còn mở rộng tiếp được: dùng version/schema rõ ràng, giữ đường đọc bản cũ, tránh field bắt buộc phá tương thích (xem [sổ hợp đồng](architecture/compatibility.md) và §3.1 của [AGENTS.md](../AGENTS.md)).
+
 - Cả request lẫn reply đều mang `version` trong metadata JSON; magic `KTR1` định danh framing. Request khai báo dải chấp nhận `protocol: {min, max}`, reply mang `protocolVersion`, `minProtocol`, `maxProtocol`, còn `capabilities` thêm `operationVersions` để renderer phát hiện tính năng thay vì giả định (issue #58). Dải không giao nhau (worker cũ hoặc mới hơn) → một lỗi ổn định `NativeProtocolError` (`code: NATIVE_PROTOCOL_INCOMPATIBLE`) nêu cả hai dải; tiến trình **không** bị kill vì nó giữ file handle dự án, request sau lỗi ngay trên cùng lỗi đó, và renderer fallback về đường JS. Chỉ frame hỏng mới kết thúc tiến trình.
 - Đổi framing không tương thích (layout header, ngữ nghĩa field) yêu cầu bump dải protocol ở cả hai đầu ([native/NativeRpc.cs](../native/NativeRpc.cs), [src/native.js](../src/native.js), [desktop/native-worker.cjs](../desktop/native-worker.cjs)) và cập nhật `desktop/worker.cjs` nếu legacy bị ảnh hưởng.
 - Thêm operation mới **không** đổi version: operation lạ rơi vào `ProjectStorage.Execute` → `InvalidDataException("Unknown native operation")` → `ok:false`, và renderer bị chặn sớm hơn bởi allowlist ở main process.
@@ -197,16 +185,16 @@ Quy tắc đã kiểm chứng trong mã:
 
 ### 4.1 Tác vụ nền (TaskQueue)
 
-Chỉ `ocr`, `preprocess`, `png`, `qa_pixel_metrics`, `image_diff`, `region_analysis` đi qua hàng đợi khi renderer truyền `taskId` ([desktop/main.cjs:203](../desktop/main.cjs)); mỗi job chạy trên một worker isolated riêng, bị kill cả cây tiến trình khi hủy ([desktop/task-queue.cjs:52-63](../desktop/task-queue.cjs), [desktop/native-worker.cjs:125-141](../desktop/native-worker.cjs)).
+Chỉ `ocr`, `preprocess`, `png`, `qa_pixel_metrics`, `image_diff`, `region_analysis` đi qua hàng đợi khi renderer truyền `taskId` ([desktop/main.cjs:203](../desktop/main.cjs)); mọi job dùng chung **một worker isolated persistent**, tạo lazy ở job đầu tiên và đóng trong `close()` ([desktop/task-queue.cjs:30-58](../desktop/task-queue.cjs)).
 
 ```mermaid
 stateDiagram-v2
     [*] --> queued: submit(id, op, options, data)
-    queued --> running: drain() tạo isolated worker
+    queued --> running: drain() dùng worker persistent (tạo nếu chưa có)
     queued --> cancelled: cancel(id) khi chưa chạy
     running --> done: worker.call resolve
     running --> error: worker.call reject / timeout / crash
-    running --> cancelled: cancel(id) → kill process tree
+    running --> cancelled: cancel(id) → kill process tree, reject ngay
     done --> [*]
     error --> [*]
     cancelled --> [*]
@@ -214,7 +202,9 @@ stateDiagram-v2
 
 - `id` phải khớp `/^[a-zA-Z0-9-]{1,80}$/`, không trùng, tối đa 16 job trong `jobs` ([desktop/task-queue.cjs:11-14](../desktop/task-queue.cjs)).
 - Mỗi chuyển trạng thái `emit` một update `{id, operation, state, progress, stage}` về renderer qua `khung-thoai:task`; `progress` bị kẹp đơn điệu trong `[0,100]`. Renderer giữ 10 tác vụ gần nhất và chỉ hiện nút Hủy ở `queued`/`running` ([src/controllers/tasks.js](../src/controllers/tasks.js)).
-- `close()` (will-quit, điều hướng main frame) hủy toàn bộ job; `did-start-navigation` cũng đóng queue và `cancelAll()` các phiên file ([desktop/main.cjs:72](../desktop/main.cjs)).
+- Worker persistent được tái sử dụng giữa các job nên mỗi batch không còn trả cold start .NET + handshake KTR1 cho từng operation. Worker không còn phục vụ được (`reusable === false`: đã `close()` hoặc nhiễm `protocolError`, [desktop/worker.cjs:17](../desktop/worker.cjs), [desktop/native-worker.cjs:73](../desktop/native-worker.cjs)) bị đóng và thay bằng worker mới ở job kế tiếp; job vừa lỗi **không** được retry ([desktop/task-queue.cjs:39-43](../desktop/task-queue.cjs)).
+- Hủy job đang chạy loại bỏ worker isolated và yêu cầu dừng cây tiến trình ([desktop/task-queue.cjs](../desktop/task-queue.cjs), [desktop/native-worker.cjs](../desktop/native-worker.cjs)); job reject `Đã hủy tác vụ.` ngay cả khi taskkill Windows chưa hoàn tất. Tiến độ/kết quả đến muộn bị bỏ qua; job tiếp theo dùng worker mới, không tự retry job đã hủy. Hủy job còn chờ không đóng worker.
+- `close()` (will-quit, điều hướng main frame) hủy toàn bộ job **và đóng worker persistent**; `did-start-navigation` cũng đóng queue và `cancelAll()` các phiên file ([desktop/main.cjs:72](../desktop/main.cjs)).
 
 ### 4.2 Phiên ghi / đọc / xuất file (ProjectFiles + ProjectStorage)
 

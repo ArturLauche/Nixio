@@ -26,6 +26,13 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-${{ runner.arch }}-nuget-${{ hashFiles('native/packages.lock.json', 'global.json') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-nuget-
       - name: Install Linux OCR and desktop dependencies
         if: runner.os == 'Linux'
         run: |
@@ -45,7 +52,39 @@ jobs:
       - name: Install macOS OCR
         if: runner.os == 'macOS'
         run: brew install tesseract tesseract-lang
+      - name: Cache Electron binary (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/electron
+          key: ${{ runner.os }}-electron-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-electron-
+      - name: Cache Electron binary (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/electron
+          key: ${{ runner.os }}-electron-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-electron-
+      - name: Cache Electron binary (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/electron/Cache
+          key: ${{ runner.os }}-electron-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-electron-
       - run: npm ci
+      - name: Cache Playwright browsers
+        if: runner.os == 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-playwright-
       - name: Install Playwright Chromium
         if: runner.os == 'Linux'
         run: npx playwright install --with-deps chromium
@@ -64,7 +103,6 @@ jobs:
       - name: Verify OCR dependencies
         shell: bash
         run: tesseract --list-langs | tee ocr-languages.txt && grep -q '^eng' ocr-languages.txt
-      - run: npm run benchmark -- --output artifacts/benchmark.json
       - name: Compare visual baselines
         if: runner.os == 'Linux'
         run: npm run test:visual
@@ -139,12 +177,21 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Check module boundaries and boundary APIs
+        run: go run ./cmd/archguard check
       - uses: actions/setup-node@v7
         with:
           node-version: 24
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-${{ runner.arch }}-nuget-${{ hashFiles('native/packages.lock.json', 'global.json') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-nuget-
       - name: Install Linux Gio and OCR dependencies
         if: runner.os == 'Linux'
         run: |
@@ -215,6 +262,50 @@ jobs:
           APP_DIR="$(find "$TMP_EXTRACT" -maxdepth 1 -mindepth 1 -type d | head -n 1)"
           (cd "$APP_DIR" && sha256sum -c SHA256SUMS.txt)
           TMP_OUT="$(mktemp -d)"
-          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1366x768x24" \
-            "$APP_DIR/nixio" --sample --e2e-smoke "$TMP_OUT"
+          (cd "$APP_DIR" && LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1366x768x24" \
+            ./nixio --sample --e2e-smoke "$TMP_OUT") > "$TMP_OUT/smoke.json"
+          cat "$TMP_OUT/smoke.json"
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs"
+            const report = JSON.parse(readFileSync(process.argv[1], "utf8"))
+            if (!report.csharpRedrawOk || !report.compositeExportPngOk || !report.compositeExportZipOk || !report.saveReopenOk) {
+              throw new Error("Packaged worker, export or reopen was not exercised")
+            }
+          ' "$TMP_OUT/smoke.json"
           rm -rf "$TMP_EXTRACT" "$TMP_OUT"
+      - name: Package and verify macOS Go-native portable bundle
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          ARCH="$(uname -m)"
+          RID="osx-arm64"
+          if [[ "$ARCH" == "x86_64" ]]; then RID="osx-x64"; fi
+          STAGE="artifacts/go-native-${RID}/nixio-${RID}"
+          mkdir -p "$STAGE/native-worker"
+          cp artifacts/nixio-native "$STAGE/nixio"
+          cp "native/out/${RID}/native-worker/KhungThoai.Redraw" "$STAGE/native-worker/KhungThoai.Redraw"
+          chmod 755 "$STAGE/nixio" "$STAGE/native-worker/KhungThoai.Redraw"
+          (cd "$STAGE" && shasum -a 256 nixio native-worker/KhungThoai.Redraw > SHA256SUMS.txt && shasum -a 256 -c SHA256SUMS.txt)
+          TMP_DIR="$(mktemp -d)"
+          cp -R "$STAGE" "$TMP_DIR/app"
+          (cd "$TMP_DIR" && ./app/nixio --version)
+          rm -rf "$TMP_DIR"
+      - name: Package and verify Windows Go-native portable bundle
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stage = "artifacts/go-native-win-x64/nixio-win-x64"
+          New-Item -ItemType Directory -Force -Path "$stage/native-worker" | Out-Null
+          Copy-Item "artifacts/nixio-native.exe" "$stage/nixio.exe" -Force
+          Copy-Item "native/out/win-x64/native-worker/KhungThoai.Redraw.exe" "$stage/native-worker/KhungThoai.Redraw.exe" -Force
+          Get-FileHash "$stage/nixio.exe", "$stage/native-worker/KhungThoai.Redraw.exe" -Algorithm SHA256 | Out-File "$stage/SHA256SUMS.txt" -Encoding utf8
+          $tmp = Join-Path $env:TEMP ("nixio-go-smoke-" + [guid]::NewGuid().ToString("N"))
+          Copy-Item -Recurse "$stage" "$tmp"
+          Push-Location $tmp
+          try {
+            & "$tmp\nixio.exe" --version
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+            Remove-Item -Recurse -Force "$tmp"
+          }

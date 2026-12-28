@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
 
@@ -290,6 +291,56 @@ internal static class NativeImaging
             }
         }
         return BuildPng(width, height, compressed.ToArray());
+    }
+
+    internal static byte[] Bmp(byte[] rgba, int width, int height)
+    {
+        // Tesseract reads BMP natively, so the OCR temp file can skip the zlib deflate Png pays
+        // on the full upscaled page. The preprocessed pixels are opaque grayscale, so the 24-bit
+        // form drops the always-255 alpha byte and stays lossless; callers must pass opaque RGBA.
+        var stride = (width * 3 + 3) & ~3;
+        using var output = new MemoryStream(54 + stride * height);
+        var header = new byte[54];
+        header[0] = (byte)'B';
+        header[1] = (byte)'M';
+        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(2), 54 + stride * height);
+        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(10), 54);
+        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(14), 40);
+        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(18), width);
+        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(22), height);
+        BinaryPrimitives.WriteInt16LittleEndian(header.AsSpan(26), 1);
+        BinaryPrimitives.WriteInt16LittleEndian(header.AsSpan(28), 24);
+        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(34), stride * height);
+        output.Write(header);
+        // Bottom-up rows. Four RGBA pixels swizzle into three little-endian uints holding
+        // twelve BGR bytes, which keeps the loop at memory speed on a full upscaled page;
+        // the padding bytes stay zero because the row buffer is never written past width * 3.
+        var row = new byte[stride];
+        var groups = width / 4;
+        for (var y = height - 1; y >= 0; y--)
+        {
+            var source = MemoryMarshal.Cast<byte, uint>(rgba.AsSpan(y * width * 4, width * 4));
+            var target = MemoryMarshal.Cast<byte, uint>(row.AsSpan(0, groups * 12));
+            for (var group = 0; group < groups; group++)
+            {
+                var u0 = source[group * 4];
+                var u1 = source[group * 4 + 1];
+                var u2 = source[group * 4 + 2];
+                var u3 = source[group * 4 + 3];
+                target[group * 3] = ((u0 >> 16) & 0xff) | (u0 & 0xff00) | ((u0 & 0xff) << 16) | ((u1 & 0xff0000) << 8);
+                target[group * 3 + 1] = ((u1 >> 8) & 0xff) | ((u1 & 0xff) << 8) | (u2 & 0xff0000) | ((u2 & 0xff00) << 16);
+                target[group * 3 + 2] = (u2 & 0xff) | ((u3 & 0xff0000) >> 8) | ((u3 & 0xff00) << 8) | ((u3 & 0xff) << 24);
+            }
+            for (var x = groups * 4; x < width; x++)
+            {
+                var pixel = source[x];
+                row[x * 3] = (byte)(pixel >> 16);
+                row[x * 3 + 1] = (byte)(pixel >> 8);
+                row[x * 3 + 2] = (byte)pixel;
+            }
+            output.Write(row, 0, stride);
+        }
+        return output.ToArray();
     }
 
     internal static byte[] BuildPng(int width, int height, byte[] compressedIdat)

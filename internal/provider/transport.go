@@ -59,6 +59,33 @@ type RequestSpec struct {
 	Timeout   time.Duration
 }
 
+// estimatedBytesPerToken is the conservative bytes-per-token divisor for budget
+// pre-reservation. JSON wire payloads (system prompt + conversation + tool schemas)
+// skew denser than plain prose; ~4 bytes/token is a widely used lower-bound ratio
+// for mixed JSON+text content across OpenAI/Gemini/Anthropic tokenizers. The estimate
+// deliberately errs toward under-reserving so Reconcile with actual provider-reported
+// usage remains the source of truth for billing; Reserve only gates whether a call
+// may start under MaxTotalTokens.
+const estimatedBytesPerToken = 4
+
+// EstimatedPromptTokens returns a deterministic sizing estimate of the prompt token
+// count for this request, derived from the serialized payload byte length plus the
+// model/operation fields Transport.build adds before wire serialization. The agent
+// runner uses it for atomic budget pre-reservation (M09) so MaxTotalTokens bounds
+// real spend instead of a flat per-call figure. This is a budget-gating heuristic
+// only; actual usage is reconciled from provider-reported counts after the call.
+// Payloads built by Conversation.Request contain only JSON-marshalable types, so a
+// marshal failure indicates a programming error and yields 0 rather than silently
+// reserving a fabricated nonzero value.
+func (s RequestSpec) EstimatedPromptTokens() int {
+	body, err := json.Marshal(s.Payload)
+	if err != nil {
+		return 0
+	}
+	overhead := len(s.Model) + len(s.Operation) + len(string(s.Provider))
+	return (len(body) + overhead) / estimatedBytesPerToken
+}
+
 type UsageMetrics struct {
 	PromptTokens int `json:"promptTokens"`
 	OutputTokens int `json:"outputTokens"`
@@ -70,24 +97,130 @@ type TokenLedger struct {
 	mu                  sync.Mutex
 	InputPerMillionUSD  float64
 	OutputPerMillionUSD float64
+	HasPricing          bool
+	MaxTotalTokens      int
+	MaxCalls            int
+	ReservedTokens      int
 	TotalPromptTokens   int
 	TotalOutputTokens   int
 	Calls               int
+	UnknownUsageCalls   int
 	EstimatedCostUSD    float64
 }
 
+// BudgetReservation holds a pre-reserved token/call slice released or reconciled after a provider request.
+type BudgetReservation struct {
+	Tokens int
+	Active bool
+}
+
+// LedgerSnapshot is an immutable point-in-time view of token & cost accounting.
+type LedgerSnapshot struct {
+	PromptTokens      int     `json:"promptTokens"`
+	OutputTokens      int     `json:"outputTokens"`
+	ReservedTokens    int     `json:"reservedTokens"`
+	Calls             int     `json:"calls"`
+	UnknownUsageCalls int     `json:"unknownUsageCalls"`
+	HasPricing        bool    `json:"hasPricing"`
+	EstimatedCostUSD  float64 `json:"estimatedCostUsd"`
+	MaxTotalTokens    int     `json:"maxTotalTokens,omitempty"`
+	MaxCalls          int     `json:"maxCalls,omitempty"`
+}
+
 func NewTokenLedger(inPerM, outPerM float64) *TokenLedger {
-	return &TokenLedger{InputPerMillionUSD: inPerM, OutputPerMillionUSD: outPerM}
+	return &TokenLedger{
+		InputPerMillionUSD:  inPerM,
+		OutputPerMillionUSD: outPerM,
+		HasPricing:          inPerM > 0 || outPerM > 0,
+	}
+}
+
+// SetLimits configures optional hard global caps enforced atomically across concurrent agents (M09).
+func (l *TokenLedger) SetLimits(maxTotalTokens, maxCalls int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.MaxTotalTokens = maxTotalTokens
+	l.MaxCalls = maxCalls
+}
+
+// Reserve atomically reserves estimated tokens + 1 call slot before issuing a provider call or child spawn.
+func (l *TokenLedger) Reserve(estimatedTokens int) (BudgetReservation, error) {
+	if estimatedTokens < 0 {
+		estimatedTokens = 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.MaxCalls > 0 && l.Calls >= l.MaxCalls {
+		return BudgetReservation{}, ErrBudgetExceeded
+	}
+	used := l.TotalPromptTokens + l.TotalOutputTokens + l.ReservedTokens
+	if l.MaxTotalTokens > 0 && used+estimatedTokens > l.MaxTotalTokens {
+		return BudgetReservation{}, ErrBudgetExceeded
+	}
+	l.ReservedTokens += estimatedTokens
+	l.Calls++
+	return BudgetReservation{Tokens: estimatedTokens, Active: true}, nil
+}
+
+// Reconcile releases a reservation and records actual provider usage (marking unknown if provider omitted counts).
+func (l *TokenLedger) Reconcile(res *BudgetReservation, u UsageMetrics) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if res != nil && res.Active {
+		l.ReservedTokens -= res.Tokens
+		if l.ReservedTokens < 0 {
+			l.ReservedTokens = 0
+		}
+		res.Active = false
+	} else {
+		l.Calls++
+	}
+	if u.PromptTokens == 0 && u.OutputTokens == 0 && u.TotalTokens == 0 {
+		l.UnknownUsageCalls++
+		return
+	}
+	l.TotalPromptTokens += u.PromptTokens
+	l.TotalOutputTokens += u.OutputTokens
+	if l.HasPricing {
+		l.EstimatedCostUSD = (float64(l.TotalPromptTokens)/1e6)*l.InputPerMillionUSD +
+			(float64(l.TotalOutputTokens)/1e6)*l.OutputPerMillionUSD
+	}
+}
+
+// Release cancels an unused reservation (for example, when a request was canceled before reaching the wire).
+func (l *TokenLedger) Release(res *BudgetReservation) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if res != nil && res.Active {
+		l.ReservedTokens -= res.Tokens
+		if l.ReservedTokens < 0 {
+			l.ReservedTokens = 0
+		}
+		if l.Calls > 0 {
+			l.Calls--
+		}
+		res.Active = false
+	}
 }
 
 func (l *TokenLedger) Record(u UsageMetrics) {
+	l.Reconcile(nil, u)
+}
+
+func (l *TokenLedger) Snapshot() LedgerSnapshot {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.TotalPromptTokens += u.PromptTokens
-	l.TotalOutputTokens += u.OutputTokens
-	l.Calls++
-	l.EstimatedCostUSD = (float64(l.TotalPromptTokens)/1e6)*l.InputPerMillionUSD +
-		(float64(l.TotalOutputTokens)/1e6)*l.OutputPerMillionUSD
+	return LedgerSnapshot{
+		PromptTokens:      l.TotalPromptTokens,
+		OutputTokens:      l.TotalOutputTokens,
+		ReservedTokens:    l.ReservedTokens,
+		Calls:             l.Calls,
+		UnknownUsageCalls: l.UnknownUsageCalls,
+		HasPricing:        l.HasPricing,
+		EstimatedCostUSD:  l.EstimatedCostUSD,
+		MaxTotalTokens:    l.MaxTotalTokens,
+		MaxCalls:          l.MaxCalls,
+	}
 }
 
 func (l *TokenLedger) Totals() (prompt, output, calls int, cost float64) {
@@ -167,6 +300,28 @@ func ParseSSEStream(ctx context.Context, r io.Reader, onEvent func(SSEEvent) err
 	}
 }
 
+var (
+	geminiEffortRe       = regexp.MustCompile(`^gemini-(?:2\.5-|3(?:\.\d+)?-)`)
+	gemini3ProRe         = regexp.MustCompile(`^gemini-3(?:\.\d+)?-pro(?:-|$)`)
+	openAIReasoningRe    = regexp.MustCompile(`^(?:gpt-5(?:[.-]|$)|o[134](?:-|$))`)
+	deepSeekThinkingRe   = regexp.MustCompile(`^deepseek-(?:flash|v4-(?:flash|pro))$`)
+	legacyO1Re           = regexp.MustCompile(`^o1-(?:mini|preview)(?:-|$)`)
+	gptOssRe             = regexp.MustCompile(`^gpt-oss(?:[:-]|$)`)
+	anthropicEffortRe    = regexp.MustCompile(`^claude-(?:(?:opus|sonnet)-(?:4-[67]|5-5)|fable-5-2)(?:-|$)`)
+	responsesEffortRe    = regexp.MustCompile(`^(?:gpt-[56](?:[.-]|$)|o[134](?:-|$))`)
+	responsesExcludeRe   = regexp.MustCompile(`(?:-chat(?:-|$)|^o1-(?:mini|preview)(?:-|$))`)
+	gpt5ProRe            = regexp.MustCompile(`^gpt-5-pro(?:-|$)`)
+	geminiThinkingBudget = map[string]int{"low": 512, "medium": 2048, "high": 8192}
+)
+
+func normalizedModelBase(model string) string {
+	s := strings.ToLower(strings.TrimSpace(model))
+	if idx := strings.LastIndexByte(s, '/'); idx >= 0 {
+		s = s[idx+1:]
+	}
+	return s
+}
+
 // NormalizeEffort validates reasoning effort levels cleanly.
 func NormalizeEffort(e string) string {
 	switch strings.ToLower(strings.TrimSpace(e)) {
@@ -177,11 +332,110 @@ func NormalizeEffort(e string) string {
 	}
 }
 
+// SupportsReasoningEffort mirrors src/reasoning-effort.js so unsupported models never receive invalid effort params.
+func SupportsReasoningEffort(provider ProviderID, model string) bool {
+	name := normalizedModelBase(model)
+	if name == "" {
+		return false
+	}
+	switch provider {
+	case ProviderGemini:
+		return geminiEffortRe.MatchString(name)
+	case ProviderAnthropic:
+		return anthropicEffortRe.MatchString(name)
+	case ProviderChatGPT:
+		return responsesEffortRe.MatchString(name) && !responsesExcludeRe.MatchString(name)
+	case ProviderOpenAI:
+		openAIReasoning := openAIReasoningRe.MatchString(name) && !strings.Contains(name, "-chat-latest")
+		legacyO1 := legacyO1Re.MatchString(name)
+		return (openAIReasoning && !legacyO1) || deepSeekThinkingRe.MatchString(name) || gptOssRe.MatchString(name)
+	default:
+		return false
+	}
+}
+
+func applyGeminiEffort(payload map[string]any, model, effort string) {
+	if effort == "" {
+		return
+	}
+	name := normalizedModelBase(model)
+	if !geminiEffortRe.MatchString(name) {
+		return
+	}
+	gc, _ := payload["generationConfig"].(map[string]any)
+	if gc == nil {
+		gc = map[string]any{}
+	}
+	if strings.HasPrefix(name, "gemini-2.5-") {
+		gc["thinkingConfig"] = map[string]any{"thinkingBudget": geminiThinkingBudget[effort]}
+	} else {
+		lvl := effort
+		if gemini3ProRe.MatchString(name) && effort == "medium" {
+			lvl = "high"
+		}
+		gc["thinkingConfig"] = map[string]any{"thinkingLevel": lvl}
+	}
+	payload["generationConfig"] = gc
+}
+
+func applyOpenAIEffort(payload map[string]any, model, effort string) {
+	if effort == "" || !SupportsReasoningEffort(ProviderOpenAI, model) {
+		return
+	}
+	name := normalizedModelBase(model)
+	if deepSeekThinkingRe.MatchString(name) {
+		dsMap := map[string]string{"low": "low", "medium": "high", "high": "max"}
+		payload["reasoning_effort"] = dsMap[effort]
+		return
+	}
+	payload["reasoning_effort"] = effort
+}
+
+func applyAnthropicEffort(payload map[string]any, model, effort string) {
+	if effort == "" || !SupportsReasoningEffort(ProviderAnthropic, model) {
+		return
+	}
+	payload["thinking"] = map[string]any{"type": "adaptive"}
+	payload["output_config"] = map[string]any{"effort": effort}
+}
+
+func applyResponsesEffort(payload map[string]any, model, effort string) {
+	if effort == "" || !SupportsReasoningEffort(ProviderChatGPT, model) {
+		return
+	}
+	name := normalizedModelBase(model)
+	eff := effort
+	if gpt5ProRe.MatchString(name) {
+		eff = "high"
+	}
+	payload["reasoning"] = map[string]any{"effort": eff}
+}
+
+// ProviderDescriptor describes static capabilities & authentication requirements of each provider.
+type ProviderDescriptor struct {
+	ID                ProviderID `json:"id"`
+	Label             string     `json:"label"`
+	DefaultModel      string     `json:"defaultModel"`
+	FixedEndpoint     bool       `json:"fixedEndpoint"`
+	RequiresKey       bool       `json:"requiresKey"`
+	SupportsOAuthFlow bool       `json:"supportsOAuthFlow"`
+	OAuthNotice       string     `json:"oauthNotice,omitempty"`
+}
+
+// ProviderCatalog enumerates the 4 provider descriptors honestly (no fake ChatGPT OAuth sign-in flow in Go).
+var ProviderCatalog = []ProviderDescriptor{
+	{ID: ProviderGemini, Label: "Gemini", DefaultModel: "gemini-3.1-flash-lite", FixedEndpoint: true, RequiresKey: true},
+	{ID: ProviderOpenAI, Label: "OpenAI-compatible / Local LLM", DefaultModel: "llama3.2", FixedEndpoint: false, RequiresKey: false},
+	{ID: ProviderAnthropic, Label: "Anthropic", DefaultModel: "claude-sonnet-4-6", FixedEndpoint: true, RequiresKey: true},
+	{ID: ProviderChatGPT, Label: "OpenAI Responses (API Token)", DefaultModel: "gpt-5-mini", FixedEndpoint: true, RequiresKey: true, SupportsOAuthFlow: false, OAuthNotice: "Requires an official OpenAI API token; browser OAuth sign-in is not implemented in Go native."},
+}
+
 // Transport builds provider HTTP requests from narrow specs, injects credentials from SecretVault,
 // enforces SSRF/redaction rules, and retries transient 429/503 responses.
 type Transport struct {
 	Vault      SecretVault
 	HTTPClient *http.Client // Injectable for 100% offline mock testing
+	Limiter    *RateLimiter // Shared per-(provider, endpointHandle) rate limiter (M10)
 	MaxRetries int
 	BaseDelay  time.Duration
 }
@@ -190,6 +444,7 @@ func NewTransport(vault SecretVault) *Transport {
 	return &Transport{
 		Vault:      vault,
 		HTTPClient: NewGuardedHTTPClient(true, 120*time.Second),
+		Limiter:    NewRateLimiter(0),
 		MaxRetries: 2,
 		BaseDelay:  200 * time.Millisecond,
 	}
@@ -228,14 +483,7 @@ func (t *Transport) build(spec RequestSpec) (builtRequest, error) {
 		if err != nil {
 			return builtRequest{}, err
 		}
-		if effort != "" {
-			gc, _ := payloadCopy["generationConfig"].(map[string]any)
-			if gc == nil {
-				gc = map[string]any{}
-			}
-			gc["thinkingConfig"] = map[string]any{"thinkingLevel": effort}
-			payloadCopy["generationConfig"] = gc
-		}
+		applyGeminiEffort(payloadCopy, spec.Model, effort)
 		body, err := json.Marshal(payloadCopy)
 		if err != nil || len(body) > MaxRequestBytes {
 			return builtRequest{}, ErrResponseLimit
@@ -262,9 +510,7 @@ func (t *Transport) build(spec RequestSpec) (builtRequest, error) {
 			return builtRequest{}, ErrInvalidModel
 		}
 		payloadCopy["model"] = spec.Model
-		if effort != "" {
-			payloadCopy["reasoning_effort"] = effort
-		}
+		applyOpenAIEffort(payloadCopy, spec.Model, effort)
 		headers := map[string]string{"Content-Type": "application/json"}
 		var secret string
 		if s, err := t.Vault.Get(canon.Scope); err == nil && s != "" {
@@ -300,6 +546,7 @@ func (t *Transport) build(spec RequestSpec) (builtRequest, error) {
 			return builtRequest{}, err
 		}
 		payloadCopy["model"] = spec.Model
+		applyAnthropicEffort(payloadCopy, spec.Model, effort)
 		body, err := json.Marshal(payloadCopy)
 		if err != nil || len(body) > MaxRequestBytes {
 			return builtRequest{}, ErrResponseLimit
@@ -326,10 +573,10 @@ func (t *Transport) build(spec RequestSpec) (builtRequest, error) {
 		if err != nil {
 			return builtRequest{}, err
 		}
-		// Enforce Sign in with ChatGPT contract: public Responses API, store=false, stream=true.
 		payloadCopy["model"] = spec.Model
 		payloadCopy["store"] = false
 		payloadCopy["stream"] = true
+		applyResponsesEffort(payloadCopy, spec.Model, effort)
 		body, err := json.Marshal(payloadCopy)
 		if err != nil || len(body) > MaxRequestBytes {
 			return builtRequest{}, ErrResponseLimit
@@ -349,6 +596,22 @@ func (t *Transport) build(spec RequestSpec) (builtRequest, error) {
 	}
 }
 
+// maxRetriesOverrideKey carries a per-call retry cap on the context so a flow
+// with its own retry loop can stop the transport from multiplying attempts.
+// It rides on the context instead of mutating Transport.MaxRetries, which is
+// shared across flows and would race with concurrent runs.
+type maxRetriesOverrideKey struct{}
+
+// WithMaxRetries returns a context that caps transport-level 429/503 retries for
+// this call chain at n extra attempts (0 means exactly one wire request per
+// call). Call chains without the override keep Transport.MaxRetries behavior.
+func WithMaxRetries(ctx context.Context, n int) context.Context {
+	if n < 0 {
+		n = 0
+	}
+	return context.WithValue(ctx, maxRetriesOverrideKey{}, n)
+}
+
 // ExecuteJSON sends a non-streaming request with 429/503 retries and strict secret redaction on any error/response.
 func (t *Transport) ExecuteJSON(ctx context.Context, spec RequestSpec) ([]byte, error) {
 	built, err := t.build(spec)
@@ -357,14 +620,23 @@ func (t *Transport) ExecuteJSON(ctx context.Context, spec RequestSpec) ([]byte, 
 	}
 	secrets := []string{built.Secret}
 	attempts := t.MaxRetries + 1
+	if override, ok := ctx.Value(maxRetriesOverrideKey{}).(int); ok {
+		attempts = override + 1
+	}
 	if attempts < 1 {
 		attempts = 1
 	}
 
+	rateKey := string(spec.Provider) + ":" + ScopeHandle(spec.Endpoint)
 	var lastErr error
 	for attempt := 0; attempt < attempts; attempt++ {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if t.Limiter != nil {
+			if wErr := t.Limiter.Wait(ctx, rateKey); wErr != nil {
+				return nil, wErr
+			}
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, built.URL, bytes.NewReader(built.Body))
 		if err != nil {
@@ -402,6 +674,9 @@ func (t *Transport) ExecuteJSON(ctx context.Context, spec RequestSpec) ([]byte, 
 					delay = d
 				}
 			}
+			if t.Limiter != nil {
+				t.Limiter.ApplyRetryAfter(rateKey, delay)
+			}
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
@@ -423,6 +698,12 @@ func (t *Transport) ExecuteStream(ctx context.Context, spec RequestSpec, onEvent
 	built, err := t.build(spec)
 	if err != nil {
 		return err
+	}
+	rateKey := string(spec.Provider) + ":" + ScopeHandle(spec.Endpoint)
+	if t.Limiter != nil {
+		if wErr := t.Limiter.Wait(ctx, rateKey); wErr != nil {
+			return wErr
+		}
 	}
 	secrets := []string{built.Secret}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, built.URL, bytes.NewReader(built.Body))

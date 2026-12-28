@@ -1,0 +1,10 @@
+{
+  "id": "req-8",
+  "ok": false,
+  "error": {
+    "code": "ERR_STALE_REVISION",
+    "messageKey": "native.document.stale",
+    "detail": "document changed",
+    "retryable": true
+  }
+}

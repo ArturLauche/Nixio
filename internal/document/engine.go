@@ -29,6 +29,15 @@ type Snapshot struct {
 	CanRedo bool
 }
 
+// PageProbe is a clone-free identity read for staleness checks: the save state plus
+// the stable key of one page, captured under a single read lock so it stays atomic
+// like a full Snapshot without paying for a project clone.
+type PageProbe struct {
+	State   SaveState
+	PageKey string
+	HasPage bool // false when the project is nil or the index is out of range
+}
+
 // Command mutates a cloned Project inside an atomic transaction.
 // Returning an error rolls back the entire transaction without touching live state or history.
 type Command interface {
@@ -43,6 +52,7 @@ type Engine struct {
 	project           *domain.Project
 	history           *EditHistory
 	generation        int64
+	savedBoundary     string
 	savedRevision     int64
 	recoveredRevision int64
 	recoveryStatus    string
@@ -67,6 +77,9 @@ func newUUIDv4() string {
 	hx := hex.EncodeToString(b[:])
 	return fmt.Sprintf("%s-%s-%s-%s-%s", hx[0:8], hx[8:12], hx[12:16], hx[16:20], hx[20:32])
 }
+
+// NewPageID creates a persistable exchange identity at import time.
+func NewPageID() string { return newUUIDv4() }
 
 func NewEmptyProject() *domain.Project {
 	settings := make(map[string]string, len(domain.ProjectSettingIDs))
@@ -99,7 +112,7 @@ func (e *Engine) saveStateLocked() SaveState {
 		SavedRevision:     e.savedRevision,
 		RecoveredRevision: e.recoveredRevision,
 		RecoveryStatus:    e.recoveryStatus,
-		Dirty:             rev != e.savedRevision,
+		Dirty:             e.history.boundaryID() != e.savedBoundary,
 	}
 }
 
@@ -135,6 +148,31 @@ func (e *Engine) Snapshot() Snapshot {
 	return e.snapshotLocked()
 }
 
+func probeFromProject(state SaveState, p *domain.Project, index int) PageProbe {
+	pr := PageProbe{State: state}
+	if p != nil && index >= 0 && index < len(p.Pages) {
+		pr.PageKey = PageKey(p.Pages[index])
+		pr.HasPage = true
+	}
+	return pr
+}
+
+// ProbePage reads the identity fields a captured-work ticket compares — save state
+// and the stable key of the page at index — under one read lock and without cloning
+// the project. Per-frame getters use it instead of Snapshot so validating a ticket
+// never pays for a full project clone.
+func (e *Engine) ProbePage(index int) PageProbe {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return probeFromProject(e.saveStateLocked(), e.project, index)
+}
+
+// ProbeFromSnapshot derives the same probe from an already-captured Snapshot so
+// callers holding one keep a single atomic read instead of re-reading the engine.
+func ProbeFromSnapshot(s Snapshot, index int) PageProbe {
+	return probeFromProject(s.State, s.Project, index)
+}
+
 // Open replaces the active document, increments generation, clears history, and resets save state.
 func (e *Engine) Open(p domain.Project) (Snapshot, error) {
 	valid, err := domain.ValidateProject(p, false)
@@ -149,6 +187,7 @@ func (e *Engine) Open(p domain.Project) (Snapshot, error) {
 	e.history = NewEditHistory(domain.HistoryDefaultLimit)
 	e.generation++
 	e.savedRevision = e.history.Revision()
+	e.savedBoundary = e.history.boundaryID()
 	e.recoveredRevision = e.savedRevision
 	e.recoveryStatus = "idle"
 	snap := e.snapshotLocked()
@@ -157,16 +196,57 @@ func (e *Engine) Open(p domain.Project) (Snapshot, error) {
 	return snap, nil
 }
 
+// ErrNoOp indicates a command made no state change and should not create an empty Undo entry.
+var ErrNoOp = fmt.Errorf("NO_OP")
+
+// SetCurrentPage changes the active viewing page without dirtying the document or pushing Undo history.
+func (e *Engine) SetCurrentPage(pageIdx int) (Snapshot, error) {
+	e.mu.Lock()
+	if len(e.project.Pages) == 0 {
+		e.mu.Unlock()
+		return Snapshot{}, domain.ErrInvalidProject
+	}
+	if pageIdx < 0 || pageIdx >= len(e.project.Pages) {
+		e.mu.Unlock()
+		return Snapshot{}, fmt.Errorf("page index %d out of range", pageIdx)
+	}
+	if e.project.CurrentPage == pageIdx {
+		snap := e.snapshotLocked()
+		e.mu.Unlock()
+		return snap, nil
+	}
+	e.project.CurrentPage = pageIdx
+	snap := e.snapshotLocked()
+	e.mu.Unlock()
+	e.notify(snap)
+	return snap, nil
+}
+
 // Apply runs a Command atomically against a staged copy.
 // If expectedRevision >= 0 and does not match the current revision, rejects with ErrStaleRevision.
+// If cmd.Execute returns ErrNoOp, returns the current snapshot without recording history.
 func (e *Engine) Apply(expectedRevision int64, cmd Command) (UndoToken, Snapshot, error) {
+	return e.apply(SaveState{Revision: expectedRevision}, false, cmd)
+}
+
+// ApplyAt checks document identity and revision under the same lock as Execute.
+func (e *Engine) ApplyAt(expected SaveState, cmd Command) (UndoToken, Snapshot, error) {
+	return e.apply(expected, true, cmd)
+}
+
+func (e *Engine) apply(expected SaveState, scoped bool, cmd Command) (UndoToken, Snapshot, error) {
 	e.mu.Lock()
-	if expectedRevision >= 0 && e.history.Revision() != expectedRevision {
+	if (scoped && (e.generation != expected.Generation || e.project.ProjectID != expected.ProjectID || expected.Revision < 0)) || (expected.Revision >= 0 && e.history.Revision() != expected.Revision) {
 		e.mu.Unlock()
 		return UndoToken{}, Snapshot{}, domain.ErrStaleRevision
 	}
 	staged := CloneProjectEditable(e.project)
 	if err := cmd.Execute(staged); err != nil {
+		if err == ErrNoOp {
+			snap := e.snapshotLocked()
+			e.mu.Unlock()
+			return UndoToken{}, snap, nil
+		}
 		e.mu.Unlock()
 		return UndoToken{}, Snapshot{}, err
 	}
@@ -251,13 +331,15 @@ func (e *Engine) HistoryEntries(query string) []HistoryDescriptor {
 	return e.history.Entries(query)
 }
 
-// MarkSaved marks an explicit user file save verified only if {projectID, generation} still match.
+// MarkSaved marks an explicit user file save verified only if identity and revision still match.
 func (e *Engine) MarkSaved(projectID string, generation, revision int64) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.project.ProjectID != projectID || e.generation != generation {
+	if e.project.ProjectID != projectID || e.generation != generation || e.history.Revision() != revision {
 		return false
 	}
+	e.history.openGroup = ""
+	e.savedBoundary = e.history.boundaryID()
 	e.savedRevision = revision
 	return true
 }

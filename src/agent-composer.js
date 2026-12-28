@@ -273,9 +273,15 @@ export function createAgentComposer({ storage } = {}) {
     const rawModel = providerId === "openai"
       ? (settings?.llmModel || selectValue || "")
       : (fieldValue || selectValue || "")
-    const resolvedModel = (!rawModel || rawModel === "auto")
-      ? (resolveDefaultModel?.() ?? rawModel)
-      : rawModel
+    let resolvedModel = rawModel
+    if (!rawModel || rawModel === "auto") {
+      // A newly selected custom provider may be incomplete while the picker is rendering.
+      try {
+        resolvedModel = resolveDefaultModel?.() ?? rawModel
+      } catch {
+        return { rawModel, resolvedModel, supported: false, effort: null }
+      }
+    }
     const supported = supportsReasoningEffort(providerId, resolvedModel)
     return {
       rawModel,

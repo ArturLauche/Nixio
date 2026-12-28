@@ -37,6 +37,7 @@ import {
   responsesTools,
   toAnthropicRequest,
   toResponsesRequest,
+  withAnthropicPromptCache,
 } from "./provider-formats.js"
 
 export const PROVIDER_SHAPES = Object.freeze({
@@ -830,9 +831,8 @@ async function callAnthropicStep({ settings, thread, toolDefs, signal, stream = 
     model,
     max_tokens: ANTHROPIC_MAX_TOKENS,
     ...anthropicEffort(model, settings.effort),
-    ...(system && { system }),
+    ...withAnthropicPromptCache({ system, tools: anthropicTools(toolDefs) }),
     messages,
-    ...(toolDefs.length && { tools: anthropicTools(toolDefs) }),
     ...(stream && { stream: true }),
   }
   const response = await callProvider({ provider: "anthropic", payload: body, key: settings.anthropicKey, stream, signal, timeoutMs: 300000 })

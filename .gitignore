@@ -10,3 +10,6 @@ artifacts/
 release-dist/
 release-stage/
 release-verify/
+.tools/
+
+desktop-rust/target/

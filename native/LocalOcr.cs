@@ -79,10 +79,12 @@ internal static class LocalOcr
         var (processed, pixels) = NativeImaging.Preprocess(options, data);
         var scaledWidth = (int)processed["width"]!;
         var scaledHeight = (int)processed["height"]!;
-        var path = Path.Combine(Path.GetTempPath(), "khung-thoai-ocr-" + Guid.NewGuid() + ".png");
+        var path = Path.Combine(Path.GetTempPath(), "khung-thoai-ocr-" + Guid.NewGuid() + ".bmp");
         try
         {
-            await File.WriteAllBytesAsync(path, NativeImaging.Png(pixels, scaledWidth, scaledHeight));
+            // An uncompressed BMP avoids deflating the full upscaled page to PNG; Tesseract reads
+            // both formats losslessly, so the recognized lines and boxes stay identical.
+            await File.WriteAllBytesAsync(path, NativeImaging.Bmp(pixels, scaledWidth, scaledHeight));
             NativeProgress.Emit(75, "Tesseract đang nhận dạng chữ");
             var tsv = await Run(path, "stdout", "-l", language, "--psm", psm.ToString(), "tsv");
             NativeProgress.Emit(90, "Ghép dòng và chuẩn hóa tọa độ");

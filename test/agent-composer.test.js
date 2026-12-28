@@ -334,6 +334,19 @@ test("effort decision keeps the default-model resolver lazy", () => {
   assert.equal(calls, 1, "recorded: the resolver is called exactly once for an auto raw model")
 })
 
+test("effort decision hides the control when an incomplete provider rejects default-model resolution", () => {
+  const composer = createAgentComposer({ storage: fakeStorage() })
+  const decision = composer.resolveComposerEffort({
+    providerId: "openai",
+    settings: { llmModel: "" },
+    selectValue: "",
+    resolveDefaultModel: () => { throw new Error("Model is required") },
+    currentEffort: "high",
+  })
+
+  assert.deepEqual(decision, { rawModel: "", resolvedModel: "", supported: false, effort: null })
+})
+
 test("blocked model decision reports only flagged selections", () => {
   const composer = createAgentComposer({ storage: fakeStorage() })
   const flag = "unavailableModel"

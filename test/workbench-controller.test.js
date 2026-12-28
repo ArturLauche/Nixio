@@ -644,6 +644,18 @@ test("a page with open QA findings is marked for review in the explorer and the 
   assert.equal(plain.workbench.pageStatus(done).status, "done")
 })
 
+test("pageStatus accepts a hoisted signature and matches the injected lookup", () => {
+  const done = { id: "p9", name: "009.png", boxes: [{ text: "Xin chào", cleanup: true }], translationJob: { state: "done", signature: "sig" } }
+  const { workbench } = setup()
+  // The injected lookup returns "sig"; a hoisted identical signature gives the same status.
+  assert.deepEqual(workbench.pageStatus(done, "sig"), workbench.pageStatus(done))
+  // A hoisted stale signature marks the page for review, exactly like a changed lookup would.
+  assert.equal(workbench.pageStatus(done, "other").status, "review")
+  // Non-done pages never consult the signature.
+  const pending = { boxes: [], translationJob: { state: "pending", signature: "sig" } }
+  assert.equal(workbench.pageStatus(pending, "other").status, workbench.pageStatus(pending).status)
+})
+
 test("the explorer filter hides rows that do not match and reports an empty result", () => {
   const { byId, workbench } = setup()
   const list = byId("pages")

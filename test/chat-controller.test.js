@@ -135,7 +135,7 @@ function sessionHistory() {
 }
 
 async function createHarness({
-  prepareStorage, pages = [], replay = null, t = null, undoAction = null, previewReview = null, commitLiveForm = () => {},
+  prepareStorage, pages = [], replay = null, t = null, undoAction = null, previewReview = null, commitLiveForm = () => {}, settingsOverride = {},
 } = {}) {
   installBrowserGlobals()
   prepareStorage?.()
@@ -189,6 +189,7 @@ async function createHarness({
       direction: "ltr",
       notes: "",
       glossary: "",
+      ...settingsOverride,
     }),
     onSkillChange() {},
     registerFontName() {},
@@ -1471,4 +1472,14 @@ test("comic discovery ranking dispatches no agent turn while the model is unavai
   const answer = await harness.chat.rankComics("anime", [{ id: 1, title: "One" }], new AbortController().signal)
   assert.equal(typeof answer, "string")
   assert.equal(harness.fetchCalls.length > 0, true)
+})
+
+
+test("an incomplete OpenAI profile can be selected without breaking chat rendering", async () => {
+  const settingsOverride = { provider: "openai", baseUrl: "http://localhost:11434/v1", llmModel: "" }
+  const { byId, chat } = await createHarness({ settingsOverride })
+  assert.equal(byId("chat-composer-effort").hidden, true)
+  settingsOverride.llmModel = "gpt-5"
+  chat.refreshModelBadge()
+  assert.equal(byId("chat-composer-effort").hidden, false)
 })

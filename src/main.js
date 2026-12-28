@@ -4,7 +4,7 @@ import { setupComicPage } from "./controllers/comic-page.js"
 import { setupScanGeometry } from "./controllers/scan-geometry.js"
 import { setupPageTone } from "./controllers/page-tone.js"
 import { normalizeEffort } from "./reasoning-effort.js"
-import { autoFitBox, clamp, drawPage, makeBox, resetMeasureContext, scanSourceImage, textOverflows } from "./canvas.js"
+import { autoFitBox, clamp, drawPage, makeBox, resetMeasureContext, scanSourceImage, syncCanvasSize, textOverflows } from "./canvas.js"
 import { filenameStem, groupDialogue, isImageFile, readDialogueFile, saveFile } from "./io.js"
 import { readPsdPageAsync } from "./image-processing.js"
 import { isPsdFile, psdHeader } from "./psd-import.js"
@@ -85,6 +85,7 @@ import { setupLayers } from "./controllers/layers.js"
 import { setupGestures } from "./controllers/gestures.js"
 import { setupShortcuts } from "./controllers/shortcuts.js"
 import { setupChat } from "./controllers/chat.js"
+import { setupModelBar } from "./controllers/model-bar.js"
 import { setupAgentPreview } from "./controllers/agent-preview.js"
 import { setupUsage } from "./controllers/usage.js"
 import { setupReplay } from "./controllers/replay.js"
@@ -1027,6 +1028,7 @@ function syncProjectActions() {
 }
 
 let chat
+let modelBar = null
 // The settings screen's model catalogue (src/controllers/settings-models.js); the composer reads it
 // through `readModelChoices` once both controllers exist.
 let settingsModels = null
@@ -1035,14 +1037,17 @@ let settingsView = null
 let localAgentSettings = null
 function syncTranslationActions() {
   const settings = translation.settings()
+  // One glossary stringify per sync instead of one per page label.
+  const signature = translationSignature(settings)
   byId("resume-translation").disabled = projectBusy() || !resumePending(state.pages, settings)
   byId("pages").querySelectorAll(".page-job").forEach((element, index) => {
     const page = state.pages[index]
     element.dataset.state = page.translationJob?.state ?? "pending"
-    element.textContent = translationLabel(page, settings)
+    element.textContent = translationLabel(page, settings, signature)
   })
   syncTranslationMemory()
   chat?.refreshModelBadge()
+  modelBar?.refresh()
 }
 
 function syncToolControls() {
@@ -1106,6 +1111,8 @@ function renderPages() {
   const current = selectedIndex()
   const count = state.pages.length
   const settings = translation.settings()
+  // One glossary stringify per render instead of one per page per label/status read.
+  const signature = translationSignature(settings)
   if (!state.importing && !state.openingProject && !state.processingNative) releaseUnusedImages()
   byId("page-count").textContent = count + " / " + pageLimit
   byId("page-indicator").textContent = current === -1 ? "Chưa có trang" : `Trang ${current + 1} / ${count}`
@@ -1153,8 +1160,8 @@ function renderPages() {
       page.url ?? "",
       state.selectedPageIds.has(page.id),
       page.translationJob?.state ?? "pending",
-      translationLabel(page, settings),
-      workbench?.pageStatus(page).status ?? "",
+      translationLabel(page, settings, signature),
+      workbench?.pageStatus(page, signature).status ?? "",
     ]),
     i18n.locale,
   ])
@@ -1198,9 +1205,9 @@ function renderPages() {
       const job = document.createElement("span")
       job.className = "page-job"
       job.dataset.state = page.translationJob?.state ?? "pending"
-      job.textContent = translationLabel(page, settings)
+      job.textContent = translationLabel(page, settings, signature)
       // The production state is a dot with a spoken label and a tooltip, never colour alone.
-      const pageState = workbench?.pageStatus(page)
+      const pageState = workbench?.pageStatus(page, signature)
       const dot = document.createElement("span")
       dot.className = "page-status"
       dot.dataset.status = pageState?.status ?? "empty"
@@ -1452,8 +1459,10 @@ function renderCleanupOverlay() {
     overlays.querySelector(".cleanup-region")?.remove()
     return
   }
-  canvas.width = pageCanvas.width
-  canvas.height = pageCanvas.height
+  syncCanvasSize(canvas, pageCanvas.width, pageCanvas.height)
+  // The old unconditional width/height assignment doubled as the frame clear; with the guarded
+  // resize above the clear must be explicit so strokes never accumulate across pointermoves.
+  canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height)
   const rect = cleanupRectangle(box)
   const left = Math.floor(rect.x * canvas.width)
   const top = Math.floor(rect.y * canvas.height)
@@ -2847,6 +2856,7 @@ refreshLocaleViews = () => {
   dialogs?.refreshStyleGuide?.()
   chat?.refreshWelcome?.()
   settingsModels?.render()
+  modelBar?.refresh()
   localAgentSettings?.render()
   settingsView?.applyFilter()
   onboarding?.renderLocale()
@@ -3212,8 +3222,16 @@ function renderCleanlinessOverlay() {
   const cleanupBoxes = (page.boxes ?? []).filter((b) => b.cleanup)
   if (!cleanupBoxes.length) return
   const rev = projects?.revision ?? 0
-  const cacheKey = `${page.id}:cleanliness:${rev}:${cleanupBoxes.length}`
-  const cached = pixelCache.get(cacheKey)
+  // Descriptor object, not a string key: keyOf() destructures these fields, so a string
+  // would collapse every page into one shared cache slot (cross-page poisoning).
+  const cacheDescriptor = {
+    projectId: state.projectId ?? "",
+    pageId: page.id,
+    revision: rev,
+    kind: "cleanliness",
+    paramsHash: String(cleanupBoxes.length),
+  }
+  const cached = pixelCache.get(cacheDescriptor)
   if (cached?.regions) {
     paintCleanlinessMarkers(outlines, cached.regions)
     return
@@ -3246,7 +3264,7 @@ function renderCleanlinessOverlay() {
     })
     if (token !== cleanlinessOverlayToken || !cleanlinessOverlayOn || selectedPage()?.id !== page.id) return
     if (spectrum?.ok) {
-      pixelCache.set(cacheKey, spectrum, { projectId: state.projectId ?? null, byteSize: Math.max(256, spectrum.regions.length * 192) })
+      pixelCache.set(cacheDescriptor, spectrum, Math.max(256, spectrum.regions.length * 192))
       paintCleanlinessMarkers(outlines, spectrum.regions)
     }
   }).catch(() => { /* Keep explicit unknown overlay on measurement failure. */ })
@@ -3336,6 +3354,8 @@ settingsModels = setupSettingsModels({
     chat?.refreshModelBadge()
   },
 })
+
+modelBar = setupModelBar({ byId, t })
 
 // Settings view shell: category tabs, live filter and the About version line. The controls inside
 // stay owned by their own controllers (locale, theme, credentials, model catalogue).
