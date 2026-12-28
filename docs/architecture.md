@@ -344,32 +344,13 @@ Kết quả mong đợi nếu triển khai thật: renderer gọi `inkBounds` �
 
 `rank_filter` follows the operation checklist in §7. `RankFilter.Execute` validates dimensions and bounded rank options; `NativeRpc.Operations`/dispatch and the trusted renderer allowlist expose only RGBA processing. The existing raw median wrapper shares the kernel. `processImagePixels` normalizes JS options and selects native at 65,536 pixels for rank/despeckle, with preference-aware Worker fallback. Kernel parity, RPC error recovery and packaged IPC are covered by native rank tests and desktop smoke.
 
-## 9. Rollback: agent harness refactor (feat/agent-workspace-refactor)
+## 9. Hoàn tác refactor Agent Harness
 
-The refactor split the chat controller's inline state into pure modules (§1.1). Each part can be
-rolled back independently by reverting its merge commit on the integration branch; the extracted
-modules are additive (new files + thin wiring in chat.js), so reverting a slice restores the
-pre-slice inline code without touching other slices.
+Để hoàn tác toàn bộ refactor trên `main`, lấy SHA của squash commit từ PR #258. Tạo nhánh từ `main`
+mới nhất, dùng `git revert` với đúng SHA đó, xử lý xung đột với các thay đổi về sau nếu có, rồi chạy
+CI qua một PR hoàn tác. [PR #258](https://github.com/wiothemilo-lang/Nixio/pull/258)
 
-| Part | Merge commit | Rollback |
-|---|---|---|
-| Session store extraction (P1-1) | `8f484ba` | `git revert 8f484ba` — removes src/agent-session.js, restores inline session state in chat.js |
-| Tool catalog domain split (P1-6) | `b32841f` | `git revert b32841f` — restores monolithic agent-tools.js, removes domain modules |
-| Run identity + unsaved-project safety (P1-7) | `ba97d17` | `git revert ba97d17` — CAUTION: also reverts the F-1/F-2 data-integrity fixes; only revert if also reverting the contract §2 change |
-| Post-turn review origin fix (P1-7b) | `3e89177` | `git revert 3e89177` — CAUTION: re-opens the F-9 cross-project rejection-write path |
-| Turn coordination extraction (P1-2) | `1e75c6f` | `git revert 1e75c6f` — removes src/agent-turn.js, restores inline turn state |
-| Composer/picker extraction (P1-3) | `a34c215` | `git revert a34c215` — removes src/agent-composer.js |
-| Transcript/streaming extraction (P1-4) | `877560f` | `git revert 877560f` — removes src/agent-transcript.js |
-| Review UI extraction (P1-5) | `1311ffc` | `git revert 1311ffc` — removes src/agent-review-ui.js |
-| Review strip + overflow marker (P2-1) | `47ba2e9` | `git revert 47ba2e9` — removes review strip UI + F-7 overflow markers |
-| Scope/model visibility (P2-2) | `78057f3` | `git revert 78057f3` — removes src/agent-turn-target.js, restores count-only turn bar |
-| Progress line + composer row (P2-3) | `ce6259f` | `git revert ce6259f` — removes progress line + compact composer |
-| Container queries + responsive CSS (P2-4a) | `825c229` | `git revert 825c229` — removes @container blocks |
-| IME characterisation + progress consolidation (P2-4b) | `d5c5ac0` | `git revert d5c5ac0` — removes IME tests + progress consolidation |
-| Refusal-memory hardening (F-10) | `c3e3e14` | `git revert c3e3e14` — CAUTION: re-opens cross-project rejection-log contamination |
-| Phase 3 i18n hardening (P3-F1) | `cb2693e` | `git revert cb2693e` — removes data-i18n attributes + capability badge i18n |
-| Phase 3 IME 229 + scan extension (P3-F2) | `4880318` | `git revert 4880318` — removes keyCode 229 guard + history-labels scan extension |
-
-Full rollback to pre-refactor state: `git revert --no-commit f5ddae8..HEAD` then inspect and
-commit. The characterisation tests (CH-1/CH-2/CH-3) and the page-12 acceptance fixture were added
-during the refactor; they pin the NEW behavior and would need to be reverted alongside the code.
+Hoàn tác toàn bộ cũng gỡ các bản sửa định danh hội thoại và chặn thao tác duyệt chéo dự án. Nếu sự cố
+chỉ nằm ở một phần giao diện, dùng diff của PR để sửa phần đó và giữ các kiểm tra về hội thoại, từ
+chối đề xuất và đổi dự án. Bản trước refactor vẫn đọc được dữ liệu hội thoại đã lưu theo quy tắc
+tương thích trong [hợp đồng Agent](agent-contracts.md#2-run-identity-captured-on-send-pinned-for-the-whole-run).
